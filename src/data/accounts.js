@@ -6,6 +6,7 @@ export const AUTH_CONFIG_ERROR = 'Вход пока недоступен. Про
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+const issuer = url && `${url.replace(/\/+$/, '')}/auth/v1`
 
 function createAuthClient() {
   if (!url || !publishableKey?.startsWith('sb_publishable_')) return null
@@ -58,7 +59,10 @@ export function useAuthSession() {
       }
 
       const sessionId = sessionIdOf(session.access_token)
-      if (currentIdentity && currentIdentity.sessionId === sessionId && currentIdentity.user.id === session.user?.id) return
+      if (currentIdentity && currentIdentity.sessionId === sessionId && currentIdentity.user.id === session.user?.id) {
+        if (currentIdentity.user.email !== session.user.email) apply({ ...currentIdentity, user: session.user })
+        return
+      }
 
       apply(null, null, true)
       // Supabase освобождает внутреннюю блокировку после возврата из обработчика события.
@@ -71,7 +75,8 @@ export function useAuthSession() {
           // Ошибку верификации показываем обычным сообщением о сессии.
         }
         if (!active || version !== revision) return
-        if (!sessionId || claims?.session_id !== sessionId || claims?.sub !== session.user?.id || claims?.role !== 'authenticated' || claims.is_anonymous) {
+        if (claims?.iss !== issuer || claims?.role !== 'authenticated' || claims.is_anonymous ||
+          !sessionId || claims.session_id !== sessionId || claims.sub !== session.user?.id) {
           apply(null, restoreError)
           return
         }

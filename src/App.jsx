@@ -97,7 +97,7 @@ function LocalJournal({ identity }) {
     if (loggingOut) return
     const ok = await confirmAction({
       title: 'Выйти из аккаунта?',
-      text: 'Дневник и история останутся в этом браузере. Они снова откроются при входе с той же почтой.',
+      text: 'Дневник и история останутся в этом браузере. Они снова откроются при входе в ту же учётную запись.',
       confirmLabel: 'Выйти',
     })
     if (!ok) return
