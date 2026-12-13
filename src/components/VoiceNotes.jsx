@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, CloseButton, Group, Loader, Stack, Text } from '@mantine/core'
 import { confirmDelete } from '../lib/confirm.js'
-import { useDayMedia, useObjectUrls } from '../hooks/useDayMedia.js'
+import { useDayMedia, useObjectUrls } from '../data/media.js'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder.js'
 import { useSpeechDictation } from '../hooks/useSpeechDictation.js'
 import { newId } from '../lib/media.js'

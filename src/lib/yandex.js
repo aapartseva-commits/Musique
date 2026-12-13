@@ -1,6 +1,7 @@
 // Клиент к посреднику Яндекс Музыки (dev/yandexProxy.js, работает только при npm run dev).
 // Токен сюда не попадает: страница подключения отправляет его посреднику, и он живёт только в памяти сервера.
-import { KEYS, getStored, setStored, EMPTY_OBJ, LEGACY_AUTH_KEY, currentProfileId } from './storage.js'
+import { currentProfileId } from '../data/accounts.js'
+import { saveHistoryDays } from '../data/journal.js'
 import { genreName } from './genres.js'
 
 async function api(path, options) {
@@ -42,10 +43,7 @@ export function applyHistory(days, genreNames = {}) {
       source: 'yandex',
     }))
   }
-  setStored(KEYS.history, (prev) => ({ ...prev, ...incoming }), EMPTY_OBJ)
-  const keys = Object.keys(getStored(KEYS.history, EMPTY_OBJ)).sort()
-  if (keys.length) setStored(KEYS.historyStart, keys[0])
-  setStored(KEYS.ymLastSync, new Date().toISOString())
+  saveHistoryDays(incoming)
 }
 
 export async function syncHistory() {
@@ -57,21 +55,4 @@ export async function syncHistory() {
   if (currentProfileId() !== profile) return 0
   applyHistory(days, genres)
   return days.length
-}
-
-// Данные прежней демо-версии (с playedAt и без названий) больше не нужны.
-// Демо было до профилей, поэтому проверяются только прежние общие ключи (без входа в профиль).
-export function dropDemoHistory() {
-  if (currentProfileId()) return
-  const h = getStored(KEYS.history, null)
-  const isDemo = h && Object.values(h).some((plays) => plays.some?.((p) => p.source === 'demo' || p.playedAt))
-  if (isDemo) {
-    setStored(KEYS.history, undefined)
-    setStored(KEYS.historyStart, undefined)
-    try {
-      localStorage.removeItem(LEGACY_AUTH_KEY)
-    } catch {
-      // флаг больше не используется
-    }
-  }
 }

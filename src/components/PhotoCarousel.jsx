@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Badge, Button, Stack, Text } from '@mantine/core'
 import { Carousel } from '@mantine/carousel'
-import { useDayMedia, useObjectUrls } from '../hooks/useDayMedia.js'
+import { useDayMedia, useObjectUrls } from '../data/media.js'
 import { resizeImage } from '../lib/resizeImage.js'
 import { newId } from '../lib/media.js'
 import { confirmDelete } from '../lib/confirm.js'

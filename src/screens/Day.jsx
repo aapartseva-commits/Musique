@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { ActionIcon, Button, Group, Paper, Text, Title } from '@mantine/core'
 import { confirmDelete } from '../lib/confirm.js'
-import { KEYS, useStored, EMPTY_ARR, EMPTY_OBJ } from '../lib/storage.js'
+import { useDayJournal } from '../data/journal.js'
 import { formatDayLong, formatDayShort, shiftKey, todayKey } from '../lib/date.js'
 import { getDayPlays, summarizeDay, formatMinutes } from '../lib/stats.js'
 import { isBeforeHistory } from '../lib/history.js'
@@ -15,14 +15,10 @@ import AddTrackForm from '../components/AddTrackForm.jsx'
 import DayNote from '../components/DayNote.jsx'
 
 export default function Day({ date, banner }) {
-  const [history] = useStored(KEYS.history, EMPTY_OBJ)
-  const [historyStart] = useStored(KEYS.historyStart, null)
-  const [manual, setManual] = useStored(KEYS.manualTracks, EMPTY_ARR)
-  const [songChoice, setSongChoice] = useStored(KEYS.songOfDay, EMPTY_OBJ)
-  const [bpmCache] = useStored(KEYS.bpmCache, EMPTY_OBJ)
+  const { history, historyStart, manual, bpmCache, chosenSong, chooseSong, addManualTrack, removeManualTrack } = useDayJournal(date)
 
   const plays = useMemo(() => getDayPlays(date, history, manual, bpmCache), [date, history, manual, bpmCache])
-  const summary = useMemo(() => summarizeDay(plays, songChoice[date]), [plays, songChoice, date])
+  const summary = useMemo(() => summarizeDay(plays, chosenSong), [plays, chosenSong])
 
   // Темп: BPM треков из Яндекс Музыки ищется в Deezer и кэшируется.
   const yandexTracks = useMemo(() => {
@@ -39,21 +35,13 @@ export default function Day({ date, banner }) {
   const isToday = date >= today
   const noData = isBeforeHistory(date, historyStart)
 
-  const chooseSong = (key) =>
-    setSongChoice((prev) => {
-      const next = { ...prev }
-      if (key) next[date] = key
-      else delete next[date]
-      return next
-    })
-
   const removeTrack = async (id) => {
     const track = manual.find((t) => t.id === id)
     if (track && (await confirmDelete(`Удалить трек «${track.artist} — ${track.title}»?`))) {
-      setManual((prev) => prev.filter((t) => t.id !== id))
+      removeManualTrack(id)
       // Если этот трек был выбран песней дня и других его прослушиваний нет — снять выбор.
       const key = plays.find((p) => p.id === id)?.key
-      if (key && songChoice[date] === key && !plays.some((p) => p.id !== id && p.key === key)) chooseSong(null)
+      if (key && chosenSong === key && !plays.some((p) => p.id !== id && p.key === key)) chooseSong(null)
     }
   }
 
@@ -130,7 +118,7 @@ export default function Day({ date, banner }) {
           <Title order={2} size="h3" mb="sm">
             Треки дня
           </Title>
-          <AddTrackForm date={date} onAdd={(t) => setManual((prev) => [...prev, t])} />
+          <AddTrackForm date={date} onAdd={addManualTrack} />
           <TrackList plays={plays} onRemove={removeTrack} />
         </Paper>
       </div>

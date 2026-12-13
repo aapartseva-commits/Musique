@@ -2,7 +2,7 @@
 // Поиск по «исполнитель + название» → трек Deezer → bpm. Результат кэшируется в md.bpmCache (0 = не найден).
 // В Deezer уходят только исполнитель и название трека.
 import { jsonp } from './trackMeta.js'
-import { KEYS, getStored, setStored, EMPTY_OBJ } from './storage.js'
+import { readBpmCache, saveTrackBpm } from '../data/journal.js'
 
 const GAP_MS = 150 // не чаще ~7 запросов в секунду (лимит Deezer — 50 за 5 с)
 const queue = []
@@ -52,7 +52,7 @@ async function run() {
       bpm = null // ошибка сети — не кэшируем, попробуем в другой раз
     }
     inQueue.delete(t.trackId)
-    if (bpm !== null) setStored(KEYS.bpmCache, (prev) => ({ ...prev, [t.trackId]: bpm }), EMPTY_OBJ)
+    if (bpm !== null) saveTrackBpm(t.trackId, bpm)
     await sleep(GAP_MS)
   }
   running = false
@@ -61,16 +61,16 @@ async function run() {
 // BPM одного трека сразу (для автозаполнения формы). Берётся из кэша, иначе ищется и кэшируется.
 // Возвращает число или null, если не найден.
 export async function bpmFor({ trackId, artist, title }) {
-  const cache = getStored(KEYS.bpmCache, EMPTY_OBJ)
+  const cache = readBpmCache()
   if (trackId && trackId in cache) return cache[trackId] || null
   const bpm = await lookup({ artist, title })
-  if (trackId) setStored(KEYS.bpmCache, (prev) => ({ ...prev, [trackId]: bpm }), EMPTY_OBJ)
+  if (trackId) saveTrackBpm(trackId, bpm)
   return bpm || null
 }
 
 // Поставить в очередь треки, для которых BPM ещё не искали.
 export function ensureBpm(tracks) {
-  const cache = getStored(KEYS.bpmCache, EMPTY_OBJ)
+  const cache = readBpmCache()
   for (const t of tracks) {
     if (!t.trackId || !t.artist || !t.title) continue
     if (t.trackId in cache || inQueue.has(t.trackId)) continue

@@ -1,14 +1,10 @@
 import { Button, Menu, Text } from '@mantine/core'
-import { KEYS, useStored, EMPTY_ARR } from '../lib/storage.js'
+import { useSignedInProfiles } from '../data/accounts.js'
 
 // Кнопка «Аккаунт» в шапке календаря: вошедшие аккаунты (переключение одним нажатием),
 // «Добавить аккаунт» и «Выйти из аккаунта».
 export default function AccountMenu({ onSwitch, onAdd, onLogout, className }) {
-  const [profiles] = useStored(KEYS.profiles, EMPTY_ARR)
-  const [currentId] = useStored(KEYS.currentProfile, null)
-  const [accounts] = useStored(KEYS.accounts, null)
-  const ids = accounts ?? (currentId ? [currentId] : EMPTY_ARR)
-  const signedIn = ids.map((id) => profiles.find((p) => p.id === id)).filter(Boolean)
+  const { currentId, signedIn } = useSignedInProfiles()
 
   return (
     <Menu position="bottom-end" width={260} radius="md" shadow="md">

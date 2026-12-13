@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { KEYS, useStored } from './lib/storage.js'
-import { dropDemoHistory, syncHistory, ymDisconnect, ymStatus } from './lib/yandex.js'
-import { currentProfile, signOut, switchAccount, upgradeStoredPasswords } from './lib/profiles.js'
+import { currentProfile, signOut, switchAccount, upgradeStoredPasswords, useCurrentProfileId } from './data/accounts.js'
+import { syncHistory, ymDisconnect, ymStatus } from './lib/yandex.js'
 import { confirmAction } from './lib/confirm.js'
 import { fromKey, todayKey } from './lib/date.js'
 import { useHashRoute, navigate } from './hooks/useHashRoute.js'
@@ -12,15 +11,13 @@ import YandexConnect from './screens/YandexConnect.jsx'
 import Settings from './screens/Settings.jsx'
 import YandexBanner from './components/YandexBanner.jsx'
 
-// Данные прежней демо-версии удаляются один раз при запуске.
-dropDemoHistory()
 upgradeStoredPasswords().catch(() => {
   console.warn('Musique: не удалось обновить сохранённые пароли. Приложение повторит попытку при входе.')
 })
 
 export default function App() {
   // Вход — это профиль (почта или телефон), под которым открыт дневник.
-  const [profileId] = useStored(KEYS.currentProfile, null)
+  const profileId = useCurrentProfileId()
   const auth = Boolean(profileId)
   const [sync, setSync] = useState({ state: 'checking' })
   const route = useHashRoute()

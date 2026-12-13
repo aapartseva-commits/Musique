@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { ActionIcon, Badge, Button, Group, Text, Title, UnstyledButton } from '@mantine/core'
-import { KEYS, useStored, EMPTY_ARR, EMPTY_OBJ } from '../lib/storage.js'
+import { useCalendarJournal } from '../data/journal.js'
 import { currentMonth, formatMonth, toKey, todayKey } from '../lib/date.js'
 import { getDayPlays, summarizeDay } from '../lib/stats.js'
 import { isBeforeHistory } from '../lib/history.js'
@@ -16,11 +16,7 @@ const monthHash = (y, m) => {
 }
 
 export default function Calendar({ year, month, account, banner }) {
-  const [history] = useStored(KEYS.history, EMPTY_OBJ)
-  const [manual] = useStored(KEYS.manualTracks, EMPTY_ARR)
-  const [notes] = useStored(KEYS.notes, EMPTY_OBJ)
-  const [mediaCounts] = useStored(KEYS.mediaCounts, EMPTY_OBJ)
-  const [historyStart] = useStored(KEYS.historyStart, null)
+  const { history, manual, notes, mediaCounts, historyStart } = useCalendarJournal()
 
   const today = todayKey()
   const { year: y, month: m } = year != null ? { year, month } : currentMonth()

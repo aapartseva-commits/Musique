@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Paper, Text, Textarea, Title, Transition } from '@mantine/core'
-import { KEYS, useStored, EMPTY_OBJ } from '../lib/storage.js'
+import { useJournalNote } from '../data/journal.js'
 import PhotoCarousel from './PhotoCarousel.jsx'
 import VoiceNotes from './VoiceNotes.jsx'
 
@@ -56,21 +56,8 @@ function useSaveStatus() {
 
 // Заметка дня: фото, текст (сохраняется автоматически) и голосовые записи с расшифровкой.
 export default function DayNote({ date }) {
-  const [notes, setNotes] = useStored(KEYS.notes, EMPTY_OBJ)
+  const { text, updateText: setText } = useJournalNote(date)
   const [saveStatus, showSaveStatus] = useSaveStatus()
-  const text = notes[date] || ''
-
-  const setText = useCallback(
-    (fn) =>
-      setNotes((prev) => {
-        const nextText = typeof fn === 'function' ? fn(prev[date]) : fn
-        const next = { ...prev }
-        if (nextText) next[date] = nextText
-        else delete next[date]
-        return next
-      }),
-    [setNotes, date],
-  )
 
   const onTranscript = useCallback(
     (phrase) => {

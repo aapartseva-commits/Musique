@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core'
 import { navigate } from '../hooks/useHashRoute.js'
-import { KEYS, useStored, EMPTY_OBJ, EMPTY_ARR } from '../lib/storage.js'
+import { useCurrentProfile } from '../data/accounts.js'
+import { useJournalSyncInfo } from '../data/journal.js'
 import { ymConnect, ymDisconnect, ymProbe, ymStatus, syncHistory } from '../lib/yandex.js'
 import { formatDayShort } from '../lib/date.js'
 import { plural } from '../lib/format.js'
@@ -13,12 +14,8 @@ const formatSync = (iso) =>
 // Настройки: состояние подключения Яндекс Музыки и замена токена без выхода из аккаунта.
 // Сам токен не показывается — он живёт только в памяти сервера разработки.
 export default function Settings({ onSynced }) {
-  const [history] = useStored(KEYS.history, EMPTY_OBJ)
-  const [historyStart] = useStored(KEYS.historyStart, null)
-  const [lastSync] = useStored(KEYS.ymLastSync, null)
-  const [profileId] = useStored(KEYS.currentProfile, null)
-  const [profiles] = useStored(KEYS.profiles, EMPTY_ARR)
-  const profile = profiles.find((p) => p.id === profileId)
+  const { historyStart, lastSync, daysCount } = useJournalSyncInfo()
+  const profile = useCurrentProfile()
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(null) // 'token' | 'sync' | 'probe' | 'disconnect'
   const [error, setError] = useState(null)
@@ -50,7 +47,6 @@ export default function Settings({ onSynced }) {
   }
 
   const connected = Boolean(status?.connected)
-  const daysCount = Object.keys(history).length
 
   const saveToken = (token) =>
     run('token', async () => {

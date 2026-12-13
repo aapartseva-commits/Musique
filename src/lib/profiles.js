@@ -2,6 +2,7 @@
 import { KEYS, getFreshStored, getStored, setStored, setCurrentProfile, moveLegacyData, EMPTY_ARR, EMPTY_OBJ } from './storage.js'
 import { moveLegacyMedia, newId } from './media.js'
 import { makePasswordHash, verifyPassword } from './profilePassword.js'
+import { excludeDemoHistory } from './history.js'
 
 export const LOGIN_ERRORS = {
   email: 'Введите почту',
@@ -132,7 +133,7 @@ export function signIn(raw, kind, password, { passwordConfirmation, beforeSwitch
       throw new Error(profileSaveError)
     }
     if (!setCurrentProfile(profile.id)) throw new Error(profileSaveError)
-    const hasHistory = Object.keys(getStored(KEYS.history, EMPTY_OBJ)).length > 0
+    const hasHistory = Object.keys(excludeDemoHistory(getStored(KEYS.history, EMPTY_OBJ))).length > 0
     return { profile, isNew, hasHistory }
   })
 }

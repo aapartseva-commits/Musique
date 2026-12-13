@@ -15,6 +15,7 @@
     "@mantine/core": "^9.8.0",
     "@mantine/hooks": "^9.8.0",
     "@mantine/modals": "^9.8.0",
+    "@supabase/supabase-js": "^2.120.0",
     "embla-carousel": "^8.6.0",
     "embla-carousel-react": "^8.6.0",
     "idb-keyval": "^6.3.0",

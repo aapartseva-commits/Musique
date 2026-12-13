@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { Button, PasswordInput, SegmentedControl, Stack, Text, TextInput, Title } from '@mantine/core'
 import { navigate } from '../hooks/useHashRoute.js'
-import { LOGIN_ERRORS, needsPasswordSetup, parseLogin, signIn } from '../lib/profiles.js'
-import { EMPTY_ARR, KEYS, useStored } from '../lib/storage.js'
+import { LOGIN_ERRORS, needsPasswordSetup, parseLogin, signIn, useProfiles } from '../data/accounts.js'
 
 // Два способа входа — по почте и по телефону. У каждого своё поле; введённое в одном не теряется при переключении.
 const FIELDS = {
@@ -14,7 +13,7 @@ const FIELDS = {
 export default function Login({ adding = false, onCancel, beforeSwitch }) {
   const [kind, setKind] = useState('email')
   const [values, setValues] = useState({ email: '', phone: '', password: '', passwordConfirmation: '' })
-  const [profiles] = useStored(KEYS.profiles, EMPTY_ARR)
+  const profiles = useProfiles()
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const field = FIELDS[kind]

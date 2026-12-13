@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { loadMedia, updateMedia } from '../lib/media.js'
-import { KEYS, useStored } from '../lib/storage.js'
+import { useCurrentProfileId } from './accounts.js'
 
 // Пока данные дня не загрузились — один и тот же пустой список, иначе useObjectUrls
 // получал бы новый массив на каждой отрисовке и уходил в бесконечный цикл обновлений.
@@ -8,7 +8,7 @@ const NO_ITEMS = Object.freeze([])
 
 // Фото или голосовые записи дня из IndexedDB. kind: 'photos' | 'voice'
 export function useDayMedia(kind, dateKey) {
-  const [profileId] = useStored(KEYS.currentProfile, null)
+  const profileId = useCurrentProfileId()
   const [state, setState] = useState({ date: null, profileId: null, items: [] })
 
   useEffect(() => {
