@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Очистка данных Musique</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 500px;
+      margin: 80px auto;
+      padding: 0 24px;
+      text-align: center;
+      background: #f4f6f8;
+      color: #1c1c1e;
+    }
+    h1 { font-size: 22px; margin-bottom: 8px; }
+    p { color: #6b6f76; margin-bottom: 24px; }
+    button {
+      padding: 14px 32px;
+      font-size: 16px;
+      font-weight: 600;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    #btn {
+      background: #1c1c1e;
+      color: white;
+    }
+    #btn:hover { background: #000; }
+    #result { margin-top: 24px; font-size: 15px; }
+    .ok { color: #1e7b3a; }
+    .info { color: #6b6f76; }
+  </style>
+</head>
+<body>
+  <h1>Очистка данных Musique</h1>
+  <p>Удалит все сохранённые данные из локального хранилища сайта Musique.</p>
+  <button id="btn" onclick="cleanup()">Очистить данные</button>
+  <div id="result"></div>
+
+  <script>
+    function cleanup() {
+      const keys = Object.keys(localStorage)
+      const mdKeys = keys.filter(k => k.startsWith('md.'))
+      const removed = []
+      const kept = []
+
+      for (const key of mdKeys) {
+        try {
+          localStorage.removeItem(key)
+          removed.push(key)
+        } catch {
+          kept.push(key)
+        }
+      }
+
+      // IndexedDB: база keyval-store
+      let idbCleared = 'не проверялось (откройте DevTools → Application → IndexedDB)'
+      try {
+        const request = indexedDB.open('keyval-store')
+        request.onsuccess = () => {
+          const db = request.result
+          if (db.objectStoreNames.contains('keyval')) {
+            const tx = db.transaction('keyval', 'readwrite')
+            const store = tx.objectStore('keyval')
+            store.clear()
+            tx.oncomplete = () => {
+              idbCleared = 'IndexedDB keyval-store очищен'
+              showResult(removed, kept, idbCleared)
+            }
+          } else {
+            showResult(removed, kept, idbCleared)
+          }
+        }
+        request.onerror = () => showResult(removed, kept, idbCleared)
+      } catch {
+        showResult(removed, kept, idbCleared)
+      }
+
+      function showResult(removed, kept, idb) {
+        const el = document.getElementById('result')
+        let html = '<div class="info">Ключей в localStorage: ' + keys.length + '<br>'
+        html += 'Очищено md.*: ' + removed.length + '<br>'
+        html += idb + '</div>'
+        if (kept.length) {
+          html += '<div style="color:#c5221f;margin-top:12px">Не удалось удалить: ' + kept.join(', ') + '</div>'
+        }
+        el.innerHTML = html
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from 'react'
+import { Autocomplete, Button, Group, Loader, NumberInput, Paper, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
+import { GENRE_SUGGESTIONS } from '../lib/genres.js'
+import { parseTrackLink, SERVICE_LABELS } from '../lib/trackLinks.js'
+import { fetchTrackMeta } from '../lib/trackMeta.js'
+import { formatDuration } from '../lib/stats.js'
+import { newId } from '../lib/media.js'
+
+const EMPTY = { link: '', artist: '', title: '', duration: '', genre: '', bpm: '' }
+const FIELD_NAMES = { artist: 'исполнитель', title: 'название', durationSec: 'длительность', genre: 'жанр', bpm: 'BPM' }
+const REQUIRED = ['artist', 'title']
+
+// 'м:сс' → секунды (от 0:10 до 20:00), иначе null
+function parseDuration(value) {
+  const m = /^(\d{1,2}):([0-5]\d)$/.exec(value.trim())
+  if (!m) return null
+  const sec = Number(m[1]) * 60 + Number(m[2])
+  return sec >= 10 && sec <= 1200 ? sec : null
+}
+
+// Падежи названий сервисов, которые склоняются.
+const FROM_SERVICE = { yandex: 'Яндекс Музыки', vk: 'VK Музыки' }
+const IN_SERVICE = { yandex: 'Яндекс Музыке', vk: 'VK Музыке' }
+
+export default function AddTrackForm({ date, onAdd }) {
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState(EMPTY)
+  const [errors, setErrors] = useState({})
+  const [lookup, setLookup] = useState({ state: 'idle', text: null }) // idle | loading | done | error
+  const lookupId = useRef(0)
+
+  const setValue = (field, value) => setForm((f) => ({ ...f, [field]: value }))
+  const fromEvent = (field) => (e) => setValue(field, e.currentTarget.value)
+
+  // Автозаполнение: через полсекунды после ввода ссылки известного сервиса.
+  useEffect(() => {
+    const link = parseTrackLink(form.link)
+    if (!link) return
+    const id = ++lookupId.current
+    const timer = setTimeout(async () => {
+      setLookup({ state: 'loading', text: `Ищу данные трека в ${IN_SERVICE[link.service] || link.label}…` })
+      try {
+        const { meta, note } = await fetchTrackMeta(link)
+        if (id !== lookupId.current) return
+        const filled = Object.keys(meta)
+        if (!filled.length) {
+          setLookup({ state: 'done', text: note || `${link.label} не отдал данные трека — заполните поля сами.` })
+          return
+        }
+        setForm((f) => ({
+          ...f,
+          artist: f.artist || meta.artist || '',
+          title: f.title || meta.title || '',
+          duration: f.duration || (meta.durationSec ? formatDuration(meta.durationSec) : ''),
+          genre: f.genre || meta.genre || '',
+          bpm: f.bpm === '' && meta.bpm ? meta.bpm : f.bpm,
+        }))
+        const missing = Object.keys(FIELD_NAMES).filter((k) => !filled.includes(k))
+        const required = missing.filter((k) => REQUIRED.includes(k)).map((k) => FIELD_NAMES[k])
+        const optional = missing.filter((k) => !REQUIRED.includes(k)).map((k) => FIELD_NAMES[k])
+        setLookup({
+          state: 'done',
+          text:
+            `Из ${FROM_SERVICE[link.service] || link.label}: ${filled.map((k) => FIELD_NAMES[k]).join(', ')}.` +
+            (required.length ? ` Укажите сами: ${required.join(', ')}.` : '') +
+            (optional.length ? ` По желанию: ${optional.join(', ')}.` : ''),
+        })
+      } catch {
+        if (id === lookupId.current) setLookup({ state: 'error', text: `Не удалось получить данные из ${FROM_SERVICE[link.service] || link.label} — заполните поля сами.` })
+      }
+    }, 500)
+    return () => clearTimeout(timer)
+  }, [form.link])
+
+  const submit = (e) => {
+    e.preventDefault()
+    const errs = {}
+    const link = parseTrackLink(form.link)
+    if (!link) errs.link = `Нужна ссылка на трек из сервиса: ${SERVICE_LABELS.join(', ')}`
+    if (!form.artist.trim()) errs.artist = 'Укажите исполнителя'
+    if (!form.title.trim()) errs.title = 'Укажите название'
+    const durationSec = form.duration.trim() ? parseDuration(form.duration) : null
+    if (form.duration.trim() && durationSec === null) errs.duration = 'Длительность в формате м:сс, от 0:10 до 20:00'
+    const bpm = form.bpm === '' ? null : Number(form.bpm)
+    if (bpm !== null && !(Number.isInteger(bpm) && bpm >= 30 && bpm <= 300)) errs.bpm = 'BPM — целое число от 30 до 300'
+    setErrors(errs)
+    if (Object.keys(errs).length) return
+
+    onAdd({
+      id: `m-${newId()}`,
+      date,
+      artist: form.artist.trim(),
+      title: form.title.trim(),
+      genre: form.genre.trim() || null,
+      bpm,
+      durationSec,
+      url: link.url,
+      service: link.service,
+      serviceId: link.id,
+    })
+    close()
+  }
+
+  const close = () => {
+    lookupId.current++
+    setForm(EMPTY)
+    setErrors({})
+    setLookup({ state: 'idle', text: null })
+    setOpen(false)
+  }
+
+  if (!open) {
+    return (
+      <Button variant="default" onClick={() => setOpen(true)}>
+        + Добавить по ссылке
+      </Button>
+    )
+  }
+
+  const linkValid = Boolean(parseTrackLink(form.link))
+
+  return (
+    <Paper component="form" withBorder p="md" className="add-track" onSubmit={submit} noValidate>
+      <Stack gap="sm">
+        <TextInput
+          label="Ссылка на трек"
+          withAsterisk
+          description={SERVICE_LABELS.join(' · ')}
+          placeholder="https://…"
+          inputMode="url"
+          value={form.link}
+          onChange={(e) => {
+            const value = e.currentTarget.value
+            setValue('link', value)
+            if (!parseTrackLink(value)) setLookup({ state: 'idle', text: null })
+          }}
+          error={errors.link}
+        />
+        {linkValid && lookup.text && (
+          <Group gap={6} wrap="nowrap" align="flex-start" className="lookup-status">
+            {lookup.state === 'loading' && <Loader size="xs" mt={2} />}
+            <Text size="sm" c={lookup.state === 'error' ? 'red' : 'dimmed'}>
+              {lookup.text}
+            </Text>
+          </Group>
+        )}
+        <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
+          <TextInput label="Исполнитель" withAsterisk value={form.artist} onChange={fromEvent('artist')} error={errors.artist} />
+          <TextInput label="Название" withAsterisk value={form.title} onChange={fromEvent('title')} error={errors.title} />
+          <TextInput
+            label="Длительность (м:сс)"
+            placeholder="3:30"
+            inputMode="numeric"
+            value={form.duration}
+            onChange={fromEvent('duration')}
+            error={errors.duration}
+          />
+          <Autocomplete
+            label="Жанр"
+            data={GENRE_SUGGESTIONS}
+            value={form.genre}
+            onChange={(value) => setValue('genre', value)}
+          />
+          <NumberInput
+            label="BPM"
+            min={30}
+            max={300}
+            allowDecimal={false}
+            clampBehavior="none"
+            hideControls
+            value={form.bpm}
+            onChange={(value) => setValue('bpm', value)}
+            error={errors.bpm}
+          />
+        </SimpleGrid>
+        <Group gap="xs">
+          <Button type="submit" w={{ base: '100%', xs: 'auto' }}>
+            Добавить
+          </Button>
+          <Button variant="subtle" type="button" onClick={close}>
+            Отмена
+          </Button>
+        </Group>
+      </Stack>
+    </Paper>
+  )
+}
