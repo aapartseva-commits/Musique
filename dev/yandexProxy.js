@@ -1,11 +1,13 @@
+import { createClient } from '@supabase/supabase-js'
+
 // Посредник Яндекс Музыки — работает ТОЛЬКО внутри сервера разработки Vite (npm run dev), только на localhost.
 // Неофициальный интерфейс (api.music.yandex.ru, запасной — api.music.yandex.net): может перестать работать в любой момент.
 //
 // Токен:
-// - приходит со страницы подключения #/yandex и хранится только в памяти этого процесса;
+// - хранится в памяти процесса отдельно для каждой проверенной сессии Supabase;
 // - не пишется в файлы и логи, не возвращается в ответах;
 // - переживает перезапуски Vite внутри процесса (правка vite.config, посредника, lock-файла) — состояние лежит в globalThis;
-// - стирается через DELETE /api/ym/token или полную остановку npm run dev.
+// - удаляется посредником при отключении, после суток без запросов или при остановке Vite.
 //
 // Маршруты:
 //   GET    /api/ym/status   — подключено ли, логин
@@ -22,17 +24,39 @@ const TIMEOUT_MS = 15000
 
 // Состояние в памяти процесса Node. Vite при перезапуске сервера заново загружает этот модуль,
 // поэтому обычные переменные модуля обнулялись бы и токен «слетал». globalThis живёт, пока жив процесс.
-const S = (globalThis[Symbol.for('musique.yandexProxy')] ??= {
-  token: null,
-  account: null, // { uid, login, hasPlus }
-  genresCache: null,
-  startedAt: new Date().toISOString(),
+const IDLE_LIMIT_MS = 24 * 60 * 60 * 1000
+const state = (globalThis[Symbol.for('musique.yandexProxy.sessions')] ??= {
+  connections: new Map(),
   restarts: -1,
 })
-S.restarts += 1
-S.connectionAttempt ??= 0
+state.restarts += 1
 
-const isCurrentConnection = ({ token, account }) => S.token === token && S.account === account
+function authVerifier(env) {
+  const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = env
+  if (!url || !key?.startsWith('sb_publishable_')) return null
+  try {
+    return {
+      client: createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }),
+      issuer: `${url.replace(/\/+$/, '')}/auth/v1`,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function sessionKey(verifier, authorization) {
+  const token = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1]
+  if (!token) return null
+  try {
+    const { data, error } = await verifier.client.auth.getClaims(token)
+    const claims = data?.claims
+    if (error || claims?.iss !== verifier.issuer || claims?.role !== 'authenticated' || claims.is_anonymous) return null
+    if (typeof claims.sub !== 'string' || typeof claims.session_id !== 'string') return null
+    return `${claims.sub}:${claims.session_id}`
+  } catch {
+    return null
+  }
+}
 
 async function request(host, path, token) {
   const ctrl = new AbortController()
@@ -117,7 +141,7 @@ async function history({ token }) {
 }
 
 async function genres(connection) {
-  if (isCurrentConnection(connection) && S.genresCache) return S.genresCache
+  if (connection.genresCache) return connection.genresCache
   const r = await ym('/genres', connection.token)
   const map = {}
   const walk = (list) => {
@@ -128,7 +152,7 @@ async function genres(connection) {
     }
   }
   if (r.ok) walk(r.result)
-  if (r.ok && isCurrentConnection(connection)) S.genresCache = map
+  if (r.ok) connection.genresCache = map
   return map
 }
 
@@ -183,46 +207,63 @@ export default function yandexProxy() {
     name: 'musique-yandex-proxy',
     apply: 'serve', // только для npm run dev, в сборку не попадает
     configureServer(server) {
+      const verifier = authVerifier(server.config.env)
+      const { connections } = state
+      const removeIdleConnections = () => {
+        const deadline = Date.now() - IDLE_LIMIT_MS
+        for (const [key, slot] of connections) {
+          if (slot.lastSeen < deadline) connections.delete(key)
+        }
+      }
+      const timer = setInterval(removeIdleConnections, 60_000)
+      timer.unref()
+      server.httpServer?.once('close', () => clearInterval(timer))
+
       server.middlewares.use('/api/ym', async (req, res) => {
         // Только запросы с этого компьютера.
         const ip = req.socket.remoteAddress || ''
         if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return send(res, 403, { error: 'Только localhost' })
 
+        if (!verifier) return send(res, 503, { error: 'Вход через Supabase не настроен' })
+        const key = await sessionKey(verifier, req.headers.authorization)
+        if (!key) return send(res, 401, { error: 'Войдите в Musique снова' })
+
         const path = req.url.split('?')[0]
-        const connected = Boolean(S.token && S.account)
+        const slot = connections.get(key)
+        const connection = slot?.connection
+        if (slot) slot.lastSeen = Date.now()
         try {
           if (path === '/status' && req.method === 'GET') {
-            return send(res, 200, { connected, login: S.account?.login ?? null, hasPlus: S.account?.hasPlus ?? null, serverRestarts: S.restarts })
+            const account = connection?.account
+            return send(res, 200, { connected: Boolean(account), login: account?.login ?? null, hasPlus: account?.hasPlus ?? null, serverRestarts: state.restarts })
           }
           if (path === '/token' && req.method === 'POST') {
-            const attempt = ++S.connectionAttempt
-            const { token: t } = await readJson(req)
+            const target = slot ?? { connection: null, attempt: 0, lastSeen: Date.now() }
+            if (!slot) connections.set(key, target)
+            const attempt = ++target.attempt
+            const isLatest = () => connections.get(key) === target && attempt === target.attempt
+            const body = await readJson(req)
+            const t = body?.token
             if (typeof t !== 'string' || !/^[\w.-]{20,200}$/.test(t.trim())) return send(res, 400, { error: 'Токен выглядит неправильно' })
-            // Проверяем отдельно: остальные запросы продолжают работать с подтверждённым подключением.
-            if (attempt !== S.connectionAttempt) return send(res, 409, { error: 'Подключение уже изменилось' })
+            if (!isLatest()) return send(res, 409, { error: 'Подключение уже изменилось' })
             const candidate = t.trim()
             const r = await ym('/account/status', candidate)
-            if (attempt !== S.connectionAttempt) return send(res, 409, { error: 'Подключение уже изменилось' })
+            if (!isLatest()) return send(res, 409, { error: 'Подключение уже изменилось' })
             const acc = r.result?.account
             if (!r.ok || !acc?.uid) {
               const why = r.status === 401 ? 'токен не подходит или устарел' : r.status === 403 ? 'Яндекс отклонил запрос (403)' : r.error || `ошибка ${r.status}`
               return send(res, 400, { error: `Не удалось подключиться: ${why}` })
             }
-            S.token = candidate
-            S.account = { uid: acc.uid, login: acc.login ?? null, hasPlus: Boolean(r.result?.plus?.hasPlus) }
-            S.genresCache = null
-            return send(res, 200, { connected: true, login: S.account.login, hasPlus: S.account.hasPlus })
+            const account = { uid: acc.uid, login: acc.login ?? null, hasPlus: Boolean(r.result?.plus?.hasPlus) }
+            target.connection = { token: candidate, account, genresCache: null }
+            return send(res, 200, { connected: true, login: account.login, hasPlus: account.hasPlus })
           }
           if (path === '/token' && req.method === 'DELETE') {
-            S.connectionAttempt++
-            S.token = null
-            S.account = null
-            S.genresCache = null
+            connections.delete(key)
             return send(res, 200, { connected: false })
           }
-          if (!connected) return send(res, 401, { error: 'Яндекс Музыка не подключена' })
-          const connection = { token: S.token, account: S.account }
-          const sendCurrent = (data) => isCurrentConnection(connection)
+          if (!connection) return send(res, 401, { error: 'Яндекс Музыка не подключена' })
+          const sendCurrent = (data) => connections.get(key)?.connection === connection
             ? send(res, 200, data)
             : send(res, 409, { error: 'Подключение Яндекс Музыки изменилось. Повторите запрос.' })
           if (path === '/history' && req.method === 'GET') return sendCurrent(await history(connection))

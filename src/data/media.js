@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { loadMedia, updateMedia } from '../lib/media.js'
-import { useCurrentProfileId } from './accounts.js'
+import { useCurrentProfileId } from '../lib/storage.js'
 
 // Пока данные дня не загрузились — один и тот же пустой список, иначе useObjectUrls
 // получал бы новый массив на каждой отрисовке и уходил в бесконечный цикл обновлений.

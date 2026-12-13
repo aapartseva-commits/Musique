@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core'
 import { navigate } from '../hooks/useHashRoute.js'
-import { useCurrentProfile } from '../data/accounts.js'
 import { useJournalSyncInfo } from '../data/journal.js'
 import { ymConnect, ymDisconnect, ymProbe, ymStatus, syncHistory } from '../lib/yandex.js'
 import { formatDayShort } from '../lib/date.js'
@@ -13,9 +12,8 @@ const formatSync = (iso) =>
 
 // Настройки: состояние подключения Яндекс Музыки и замена токена без выхода из аккаунта.
 // Сам токен не показывается — он живёт только в памяти сервера разработки.
-export default function Settings({ onSynced }) {
+export default function Settings({ identity, onSynced }) {
   const { historyStart, lastSync, daysCount } = useJournalSyncInfo()
-  const profile = useCurrentProfile()
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(null) // 'token' | 'sync' | 'probe' | 'disconnect'
   const [error, setError] = useState(null)
@@ -23,10 +21,10 @@ export default function Settings({ onSynced }) {
   const [report, setReport] = useState(null)
 
   useEffect(() => {
-    ymStatus()
+    ymStatus(identity)
       .then(setStatus)
       .catch((e) => setError(e.message))
-  }, [])
+  }, [identity])
 
   const run = async (kind, fn) => {
     setBusy(kind)
@@ -42,7 +40,7 @@ export default function Settings({ onSynced }) {
   }
 
   const sync = async () => {
-    await syncHistory()
+    await syncHistory(identity)
     onSynced()
   }
 
@@ -50,7 +48,7 @@ export default function Settings({ onSynced }) {
 
   const saveToken = (token) =>
     run('token', async () => {
-      setStatus(await ymConnect(token))
+      setStatus(await ymConnect(token, identity))
       await sync()
       setDone(connected ? 'Токен заменён, история обновлена.' : 'Подключено, история обновлена.')
     })
@@ -68,22 +66,15 @@ export default function Settings({ onSynced }) {
           Настройки
         </Title>
 
-        {profile && (
-          <Paper withBorder className="card">
-            <Title order={2} size="h3" mb="xs">
-              Профиль
-            </Title>
-            <Text size="sm">
-              <Text span c="dimmed" inherit>
-                {profile.kind === 'phone' ? 'Телефон: ' : 'Почта: '}
-              </Text>
-              {profile.login}
-            </Text>
-            <Text size="sm" c="dimmed" mt={4}>
-              Профиль и его данные хранятся только в этом браузере. Сменить, добавить аккаунт или выйти можно в меню «Аккаунт» в календаре.
-            </Text>
-          </Paper>
-        )}
+        <Paper withBorder className="card">
+          <Title order={2} size="h3" mb="xs">
+            Профиль
+          </Title>
+          <Text size="sm">{identity.user.email}</Text>
+          <Text size="sm" c="dimmed" mt={4}>
+            Вход через Supabase. Данные дневника пока хранятся в этом браузере.
+          </Text>
+        </Paper>
 
         <Paper withBorder className="card">
           <Group justify="space-between" mb="sm">
@@ -124,14 +115,14 @@ export default function Settings({ onSynced }) {
               <Button variant="default" onClick={() => run('sync', async () => { await sync(); setDone('История обновлена.') })} loading={busy === 'sync'}>
                 Обновить историю
               </Button>
-              <Button variant="default" onClick={() => run('probe', async () => setReport(await ymProbe()))} loading={busy === 'probe'}>
+              <Button variant="default" onClick={() => run('probe', async () => setReport(await ymProbe(identity)))} loading={busy === 'probe'}>
                 Диагностика
               </Button>
               <Button
                 variant="subtle"
                 onClick={() =>
                   run('disconnect', async () => {
-                    setStatus(await ymDisconnect())
+                    setStatus(await ymDisconnect(identity))
                     setReport(null)
                   })
                 }

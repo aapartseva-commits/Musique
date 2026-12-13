@@ -1,7 +1,7 @@
 // BPM треков из Deezer: Яндекс Музыка темп не отдаёт.
 // Поиск по «исполнитель + название» → трек Deezer → bpm. Результат кэшируется в md.bpmCache (0 = не найден).
 // В Deezer уходят только исполнитель и название трека.
-import { jsonp } from './trackMeta.js'
+import { getDeezer } from './deezer.js'
 import { readBpmCache, saveTrackBpm } from '../data/journal.js'
 
 const GAP_MS = 150 // не чаще ~7 запросов в секунду (лимит Deezer — 50 за 5 с)
@@ -14,7 +14,7 @@ const clean = (s) => (s || '').replace(/["\\]/g, '').trim()
 const norm = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 const MAX_CANDIDATES = 5
 
-const search = async (q) => (await jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=10`))?.data || []
+const search = async (q) => (await getDeezer(`/search?q=${encodeURIComponent(q)}`))?.data || []
 
 // Строгий запрос не находит названия с запятыми — тогда обычный поиск «исполнитель название».
 // У части треков в Deezer bpm = 0, поэтому проверяются несколько версий того же трека
@@ -34,7 +34,7 @@ async function lookup({ artist, title }) {
     .slice(0, MAX_CANDIDATES)
   for (const m of matches) {
     await sleep(GAP_MS)
-    const track = await jsonp(`https://api.deezer.com/track/${m.id}`)
+    const track = await getDeezer(`/track/${m.id}`)
     if (track?.bpm) return Math.round(track.bpm)
   }
   return 0

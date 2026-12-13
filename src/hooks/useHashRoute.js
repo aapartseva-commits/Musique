@@ -1,14 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { isValidKey } from '../lib/date.js'
 
-// Маршруты: #/calendar, #/calendar/ГГГГ-ММ, #/day/ГГГГ-ММ-ДД, #/yandex (подключение), #/settings,
-// #/add-account (вход ещё в один аккаунт)
+// Маршруты: #/calendar, #/calendar/ГГГГ-ММ, #/day/ГГГГ-ММ-ДД, #/yandex (подключение), #/settings
 export function parseHash(hash) {
   const path = hash.replace(/^#\/?/, '')
   const [name, param] = path.split('/')
   if (name === 'yandex') return { name: 'yandex' }
   if (name === 'settings') return { name: 'settings' }
-  if (name === 'add-account') return { name: 'add-account' }
   if (name === 'day' && param && isValidKey(param)) return { name: 'day', date: param }
   if (name === 'calendar') {
     const m = /^(\d{4})-(\d{2})$/.exec(param || '')

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { currentProfile, signOut, switchAccount, upgradeStoredPasswords, useCurrentProfileId } from './data/accounts.js'
+import { Alert, Stack } from '@mantine/core'
+import { signOut, useAuthSession } from './data/accounts.js'
+import { JournalProfile } from './lib/storage.js'
 import { syncHistory, ymDisconnect, ymStatus } from './lib/yandex.js'
 import { confirmAction } from './lib/confirm.js'
 import { fromKey, todayKey } from './lib/date.js'
@@ -11,14 +13,20 @@ import YandexConnect from './screens/YandexConnect.jsx'
 import Settings from './screens/Settings.jsx'
 import YandexBanner from './components/YandexBanner.jsx'
 
-upgradeStoredPasswords().catch(() => {
-  console.warn('Musique: не удалось обновить сохранённые пароли. Приложение повторит попытку при входе.')
-})
-
 export default function App() {
-  // Вход — это профиль (почта или телефон), под которым открыт дневник.
-  const profileId = useCurrentProfileId()
-  const auth = Boolean(profileId)
+  const { loading, identity, error } = useAuthSession()
+  if (loading || !identity) return <Login loading={loading} sessionError={error} />
+
+  return (
+    <JournalProfile.Provider value={identity}>
+      <LocalJournal key={identity.sessionId} identity={identity} />
+    </JournalProfile.Provider>
+  )
+}
+
+function LocalJournal({ identity }) {
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutError, setLogoutError] = useState(false)
   const [sync, setSync] = useState({ state: 'checking' })
   const route = useHashRoute()
   const today = todayKey()
@@ -28,36 +36,35 @@ export default function App() {
   // Если сервер не подключён (перезапуск, токен стёрт) — показываем сохранённые данные.
   const runSync = useCallback(async () => {
     try {
-      const status = await ymStatus()
+      const status = await ymStatus(identity)
       if (!status.connected) {
         setSync({ state: 'offline' })
         return
       }
       setSync({ state: 'syncing' })
-      await syncHistory()
+      await syncHistory(identity)
       setSync({ state: 'ok' })
     } catch (e) {
       setSync({ state: 'error', message: e.message })
     }
-  }, [])
+  }, [identity])
 
   useEffect(() => {
-    if (!auth) return
     // runSync меняет состояние только после ответа сервера — каскада рендеров нет.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     runSync()
     const onVisible = () => document.visibilityState === 'visible' && runSync()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [auth, profileId, runSync])
+  }, [runSync])
 
   // Будущий день по прямой ссылке → календарь этого месяца.
   useEffect(() => {
-    if (auth && isFutureDay) {
+    if (isFutureDay) {
       window.history.replaceState(null, '', `#/calendar/${route.date.slice(0, 7)}`)
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     }
-  }, [auth, isFutureDay, route.date])
+  }, [isFutureDay, route.date])
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -65,16 +72,17 @@ export default function App() {
 
   const onConnected = () => setSync({ state: 'ok' })
 
-  if (!auth) return <Login />
+  if (route.name === 'yandex') return <YandexConnect identity={identity} onConnected={onConnected} />
 
-  if (route.name === 'add-account') return <Login adding onCancel={() => navigate('#/calendar')} beforeSwitch={leaveYandex} />
+  if (route.name === 'settings') return <Settings identity={identity} onSynced={onConnected} />
 
-  if (route.name === 'yandex') return <YandexConnect onConnected={onConnected} />
-
-  if (route.name === 'settings') return <Settings onSynced={() => setSync({ state: 'ok' })} />
-
-  const banner = <YandexBanner sync={sync} />
-  const account = { onSwitch: switchTo, onAdd: () => navigate('#/add-account'), onLogout: logout }
+  const banner = (
+    <Stack gap="xs">
+      {logoutError && <Alert color="red" role="alert">Не удалось выйти. Попробуйте ещё раз.</Alert>}
+      <YandexBanner sync={sync} />
+    </Stack>
+  )
+  const account = { email: identity.user.email, onLogout: logout, loggingOut }
 
   if (isFutureDay) {
     const d = fromKey(route.date)
@@ -85,35 +93,24 @@ export default function App() {
 
   return <Calendar year={route.year} month={route.month} account={account} banner={banner} />
 
-  // Токен Яндекс Музыки принадлежит аккаунту Яндекса, подключённому из текущего профиля,
-  // поэтому при выходе, переключении и добавлении аккаунта он отключается.
-  async function leaveYandex() {
-    try {
-      await ymDisconnect()
-    } catch {
-      // посредник может быть не запущен — это не мешает сменить аккаунт
-    }
-  }
-
-  // «Выйти из аккаунта» — после подтверждения. Данные профиля остаются в браузере.
   async function logout() {
-    const p = currentProfile()
+    if (loggingOut) return
     const ok = await confirmAction({
       title: 'Выйти из аккаунта?',
-      text: `Вы выйдете из аккаунта ${p?.login ?? ''}. Дневник и история останутся в этом браузере и вернутся, когда вы снова войдёте ${
-        p?.kind === 'phone' ? 'с этим номером' : 'с этой почтой'
-      }. Яндекс Музыка будет отключена.`,
+      text: 'Дневник и история останутся в этом браузере. Они снова откроются при входе с той же почтой.',
       confirmLabel: 'Выйти',
     })
     if (!ok) return
-    await leaveYandex()
-    signOut()
-    navigate('#/')
-  }
-
-  async function switchTo(id) {
-    await leaveYandex()
-    switchAccount(id)
-    navigate('#/')
+    setLoggingOut(true)
+    setLogoutError(false)
+    try {
+      await ymDisconnect(identity, AbortSignal.timeout(2000)).catch(() => {})
+      await signOut(identity)
+      navigate('#/')
+    } catch {
+      setLogoutError(true)
+    } finally {
+      setLoggingOut(false)
+    }
   }
 }

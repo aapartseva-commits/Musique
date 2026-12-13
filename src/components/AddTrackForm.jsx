@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Autocomplete, Button, Group, Loader, NumberInput, Paper, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 import { GENRE_SUGGESTIONS } from '../lib/genres.js'
 import { parseTrackLink, SERVICE_LABELS } from '../lib/trackLinks.js'
+import { useJournalIdentity } from '../data/journal.js'
 import { fetchTrackMeta } from '../lib/trackMeta.js'
 import { formatDuration } from '../lib/stats.js'
 import { newId } from '../lib/media.js'
@@ -23,6 +24,7 @@ const FROM_SERVICE = { yandex: 'Яндекс Музыки', vk: 'VK Музыки
 const IN_SERVICE = { yandex: 'Яндекс Музыке', vk: 'VK Музыке' }
 
 export default function AddTrackForm({ date, onAdd }) {
+  const identity = useJournalIdentity()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(EMPTY)
   const [errors, setErrors] = useState({})
@@ -55,7 +57,7 @@ export default function AddTrackForm({ date, onAdd }) {
     const timer = setTimeout(async () => {
       setLookup({ state: 'loading', text: `Ищу данные трека в ${IN_SERVICE[link.service] || link.label}…` })
       try {
-        const { meta, note } = await fetchTrackMeta(link)
+        const { meta, note } = await fetchTrackMeta(link, identity)
         if (!active || id !== lookupId.current) return
         const filled = Object.keys(meta)
         if (!filled.length) {
@@ -94,7 +96,7 @@ export default function AddTrackForm({ date, onAdd }) {
       active = false
       clearTimeout(timer)
     }
-  }, [form.link])
+  }, [form.link, identity])
 
   const submit = (e) => {
     e.preventDefault()

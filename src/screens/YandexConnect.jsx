@@ -6,17 +6,17 @@ import { todayKey } from '../lib/date.js'
 import { ProbeReport, TokenForm, TokenWarnings } from '../components/YandexToken.jsx'
 
 // Подключение Яндекс Музыки. Токен уходит только локальному серверу разработки и хранится в его памяти.
-export default function YandexConnect({ onConnected }) {
+export default function YandexConnect({ identity, onConnected }) {
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(null) // 'connect' | 'probe' | 'disconnect'
   const [error, setError] = useState(null)
   const [report, setReport] = useState(null)
 
   useEffect(() => {
-    ymStatus()
+    ymStatus(identity)
       .then(setStatus)
       .catch((e) => setError(e.message))
-  }, [])
+  }, [identity])
 
   const run = async (kind, fn) => {
     setBusy(kind)
@@ -31,22 +31,22 @@ export default function YandexConnect({ onConnected }) {
   }
 
   const openDiary = async () => {
-    await syncHistory()
+    await syncHistory(identity)
     onConnected()
     navigate(`#/day/${todayKey()}`)
   }
 
   const connect = (token) =>
     run('connect', async () => {
-      setStatus(await ymConnect(token))
+      setStatus(await ymConnect(token, identity))
       await openDiary()
     })
 
-  const probe = () => run('probe', async () => setReport(await ymProbe()))
+  const probe = () => run('probe', async () => setReport(await ymProbe(identity)))
 
   const disconnect = () =>
     run('disconnect', async () => {
-      setStatus(await ymDisconnect())
+      setStatus(await ymDisconnect(identity))
       setReport(null)
     })
 

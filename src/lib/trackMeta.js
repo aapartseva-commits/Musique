@@ -4,6 +4,8 @@
 
 import { genreName } from './genres.js'
 import { bpmFor } from './bpm.js'
+import { getDeezer } from './deezer.js'
+import { ymTrack } from './yandex.js'
 
 const TIMEOUT_MS = 6000
 
@@ -52,31 +54,6 @@ async function getJson(url) {
   return res.json()
 }
 
-// Deezer не разрешает обычные запросы со сторонних сайтов, но поддерживает JSONP.
-let jsonpSeq = 0
-export function jsonp(url) {
-  return withTimeout(
-    new Promise((resolve, reject) => {
-      const name = `__mdJsonp${Date.now()}_${jsonpSeq++}`
-      const script = document.createElement('script')
-      const cleanup = () => {
-        delete window[name]
-        script.remove()
-      }
-      window[name] = (data) => {
-        cleanup()
-        resolve(data)
-      }
-      script.onerror = () => {
-        cleanup()
-        reject(new Error('jsonp'))
-      }
-      script.src = `${url}${url.includes('?') ? '&' : '?'}output=jsonp&callback=${name}`
-      document.head.append(script)
-    }),
-  )
-}
-
 // «Исполнитель - Название» → { artist, title }
 function splitDash(text) {
   const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(text || '')
@@ -89,11 +66,11 @@ class NoAutofill extends Error {}
 
 const FETCHERS = {
   async deezer({ id }) {
-    const t = await jsonp(`https://api.deezer.com/track/${id}`)
+    const t = await getDeezer(`/track/${id}`)
     if (!t || t.error) throw new Error('not found')
     let genre
     try {
-      const album = await jsonp(`https://api.deezer.com/album/${t.album.id}`)
+      const album = await getDeezer(`/album/${t.album.id}`)
       genre = ruGenre(album?.genres?.data?.[0]?.name)
     } catch {
       // жанр не обязателен
@@ -108,16 +85,15 @@ const FETCHERS = {
   },
   // Яндекс Музыка — через локальный посредник с токеном пользователя (только при npm run dev).
   // BPM Яндекс не отдаёт — ищем в Deezer по исполнителю и названию.
-  async yandex({ id }) {
-    let res
+  async yandex({ id }, identity) {
+    let t
     try {
-      res = await fetch(`/api/ym/track?id=${encodeURIComponent(id)}`)
-    } catch {
-      throw new NoAutofill('Посредник Яндекс Музыки не отвечает — запустите приложение через npm run dev или заполните поля сами.')
+      ({ track: t } = await ymTrack(id, identity))
+    } catch (error) {
+      if (error.status === 0) throw new NoAutofill('Посредник Яндекс Музыки не отвечает — запустите приложение через npm run dev или заполните поля сами.')
+      if (error.status === 401) throw new NoAutofill('Яндекс Музыка не подключена — подключите её в «Настройках» или заполните поля сами.')
+      throw error
     }
-    if (res.status === 401) throw new NoAutofill('Яндекс Музыка не подключена — подключите её в «Настройках» или заполните поля сами.')
-    if (!res.ok) throw new Error('not found')
-    const { track: t } = await res.json()
     let bpm
     try {
       bpm = (await bpmFor({ trackId: t.trackId, artist: t.artist, title: t.title })) || undefined
@@ -167,11 +143,11 @@ const NO_AUTOFILL = {
 
 export const canAutofill = (service) => Boolean(FETCHERS[service])
 
-export async function fetchTrackMeta(link) {
+export async function fetchTrackMeta(link, identity) {
   if (!FETCHERS[link.service]) return { meta: {}, note: NO_AUTOFILL[link.service] || 'Заполните поля сами.' }
   let raw
   try {
-    raw = await FETCHERS[link.service](link)
+    raw = await FETCHERS[link.service](link, identity)
   } catch (e) {
     if (e instanceof NoAutofill) return { meta: {}, note: e.message }
     throw e

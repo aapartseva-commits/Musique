@@ -1,11 +1,8 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 
 // Ключи localStorage. Компоненты работают с этими «логическими» ключами,
 // а данные профиля физически лежат в md.p.<id профиля>.<имя> (см. physicalKey).
 export const KEYS = {
-  profiles: 'md.profiles', // локальные профили и хеши их паролей — общий для браузера
-  currentProfile: 'md.currentProfile', // id профиля, открытого сейчас — общий
-  accounts: 'md.accounts', // [id профилей, в которые выполнен вход] — меню «Аккаунт», общий
   bpmCache: 'md.bpmCache', // { trackId: BPM | 0 } — BPM из Deezer, 0 = не найден — общий
   history: 'md.history', // { 'ГГГГ-ММ-ДД': [прослушивания из Яндекс Музыки] } — копится при каждой синхронизации
   historyStart: 'md.historyStart', // 'ГГГГ-ММ-ДД' — с какого дня доступна история
@@ -16,12 +13,7 @@ export const KEYS = {
   ymLastSync: 'md.ymLastSync', // время последней синхронизации с Яндекс Музыкой
 }
 
-// Флаг входа прежних версий (до профилей). Удаляется при переносе данных в первый профиль.
-export const LEGACY_AUTH_KEY = 'md.auth'
-
-const GLOBAL_KEYS = new Set([KEYS.profiles, KEYS.currentProfile, KEYS.accounts, KEYS.bpmCache])
-// Ключи, которые принадлежат профилю.
-export const PROFILE_KEYS = Object.values(KEYS).filter((k) => !GLOBAL_KEYS.has(k))
+const GLOBAL_KEYS = new Set([KEYS.bpmCache])
 
 function readRaw(key) {
   try {
@@ -32,10 +24,16 @@ function readRaw(key) {
   }
 }
 
-let profileId = readRaw(KEYS.currentProfile) ?? null
+let profileId = null
 export const currentProfileId = () => profileId
+export const JournalProfile = createContext(null)
+export const useJournalIdentity = () => useContext(JournalProfile)
+export const useCurrentProfileId = () => useJournalIdentity()?.user.id
 
-// Без входа ключи профиля указывают на прежние общие ключи — так их видит перенос и очистка демо-данных.
+export function setJournalProfile(id) {
+  profileId = id
+}
+
 export function physicalKey(key, id = profileId) {
   if (GLOBAL_KEYS.has(key) || !id) return key
   return `md.p.${id}.${key.slice('md.'.length)}`
@@ -77,33 +75,6 @@ export function setStored(key, valueOrFn, fallback, { id = profileId, fresh = fa
   return saved
 }
 
-// Вход в профиль (id) или выход (null): все ключи профиля начинают указывать на его данные.
-export function setCurrentProfile(id) {
-  const previous = profileId
-  profileId = id || null
-  if (!setStored(KEYS.currentProfile, profileId ?? undefined, null, { keepInMemory: false })) {
-    profileId = previous
-    return false
-  }
-  listeners.forEach((set) => set.forEach((l) => l()))
-  return true
-}
-
-// Перенос данных прежних версий (общие ключи md.*) в профиль id. Старые ключи удаляются после записи новых.
-export function moveLegacyData(id) {
-  for (const key of PROFILE_KEYS) {
-    const target = physicalKey(key, id)
-    const raw = localStorage.getItem(key)
-    if (raw != null) {
-      localStorage.setItem(target, raw)
-      localStorage.removeItem(key)
-    }
-    cache.delete(key)
-    cache.delete(target)
-  }
-  localStorage.removeItem(LEGACY_AUTH_KEY)
-}
-
 function subscribe(key, cb) {
   if (!listeners.has(key)) listeners.set(key, new Set())
   listeners.get(key).add(cb)
@@ -113,10 +84,10 @@ function subscribe(key, cb) {
 // Значение из localStorage, общее для всех компонентов.
 // fallback должен быть стабильным (константа вне компонента).
 export function useStored(key, fallback) {
-  const id = profileId
+  const id = useCurrentProfileId()
   const value = useSyncExternalStore(
     useCallback((cb) => subscribe(key, cb), [key]),
-    () => read(key, fallback),
+    () => read(key, fallback, id),
   )
   const set = useCallback((v) => setStored(key, v, fallback, { id }), [key, fallback, id])
   return [value, set]

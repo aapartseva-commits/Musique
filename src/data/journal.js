@@ -2,6 +2,8 @@ import { useCallback, useMemo } from 'react'
 import { getStored, setStored, useStored, KEYS, EMPTY_ARR, EMPTY_OBJ } from '../lib/storage.js'
 import { excludeDemoHistory } from '../lib/history.js'
 
+export { useJournalIdentity } from '../lib/storage.js'
+
 // Контракт дневника для экранов. Подробности локального хранения остаются за этим слоем.
 function useMusicJournal() {
   const [storedHistory] = useStored(KEYS.history, EMPTY_OBJ)
