@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Button, PasswordInput, SegmentedControl, Stack, Text, TextInput, Title } from '@mantine/core'
 import { navigate } from '../hooks/useHashRoute.js'
-import { signIn } from '../lib/profiles.js'
+import { LOGIN_ERRORS, needsPasswordSetup, parseLogin, signIn } from '../lib/profiles.js'
+import { EMPTY_ARR, KEYS, useStored } from '../lib/storage.js'
 
 // Два способа входа — по почте и по телефону. У каждого своё поле; введённое в одном не теряется при переключении.
 const FIELDS = {
@@ -12,17 +13,27 @@ const FIELDS = {
 // adding — вход ещё в один аккаунт из меню «Аккаунт»: заголовок «Добавить аккаунт» и кнопка «Отмена».
 export default function Login({ adding = false, onCancel, beforeSwitch }) {
   const [kind, setKind] = useState('email')
-  const [values, setValues] = useState({ email: '', phone: '', password: '' })
+  const [values, setValues] = useState({ email: '', phone: '', password: '', passwordConfirmation: '' })
+  const [profiles] = useStored(KEYS.profiles, EMPTY_ARR)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const field = FIELDS[kind]
+  const parsed = parseLogin(values[kind], kind)
+  const setupPassword = parsed && needsPasswordSetup(profiles.find((profile) => profile.login === parsed.login))
+  const loginError = error === LOGIN_ERRORS[kind] ? error : null
+  const passwordError = error === LOGIN_ERRORS.password || error === LOGIN_ERRORS.wrongPassword ? error : null
+  const confirmationError = error === LOGIN_ERRORS.passwordConfirmation || error === LOGIN_ERRORS.passwordsDiffer ? error : null
+  const generalError = error && !loginError && !passwordError && !confirmationError
 
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      const { hasHistory } = await signIn(values[kind], kind, values.password, { beforeSwitch })
+      const { hasHistory } = await signIn(values[kind], kind, values.password, {
+        passwordConfirmation: values.passwordConfirmation,
+        beforeSwitch,
+      })
       // Профиль без истории — сначала подключить Яндекс Музыку; с историей — сразу сегодняшний день.
       // Если до входа открыли ссылку на день или календарь, остаёмся на ней.
       if (!hasHistory) navigate('#/yandex')
@@ -50,6 +61,7 @@ export default function Login({ adding = false, onCancel, beforeSwitch }) {
           value={kind}
           onChange={(v) => {
             setKind(v)
+            setValues((prev) => ({ ...prev, password: '', passwordConfirmation: '' }))
             setError(null)
           }}
           data={[
@@ -71,20 +83,37 @@ export default function Login({ adding = false, onCancel, beforeSwitch }) {
             setValues((prev) => ({ ...prev, [kind]: v }))
             setError(null)
           }}
-          error={error}
+          error={loginError}
         />
         <PasswordInput
           mt="md"
           label="Пароль"
           placeholder="Введите пароль"
-          autoComplete={adding ? 'off' : 'current-password'}
+          autoComplete={setupPassword ? 'new-password' : 'current-password'}
+          description={setupPassword ? 'Задайте пароль для этого локального профиля.' : undefined}
           value={values.password}
           onChange={(e) => {
             const v = e.currentTarget.value
             setValues((prev) => ({ ...prev, password: v }))
             setError(null)
           }}
+          error={passwordError}
         />
+        {setupPassword && (
+          <PasswordInput
+            mt="md"
+            label="Повторите пароль"
+            autoComplete="new-password"
+            value={values.passwordConfirmation}
+            onChange={(e) => {
+              const v = e.currentTarget.value
+              setValues((prev) => ({ ...prev, passwordConfirmation: v }))
+              setError(null)
+            }}
+            error={confirmationError}
+          />
+        )}
+        {generalError && <Text mt="sm" size="sm" c="red" role="alert">{error}</Text>}
         <Button type="submit" mt="md" fullWidth loading={busy}>
           {adding ? 'Добавить' : 'Войти'}
         </Button>

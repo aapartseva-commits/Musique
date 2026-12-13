@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 // Ключи localStorage. Компоненты работают с этими «логическими» ключами,
 // а данные профиля физически лежат в md.p.<id профиля>.<имя> (см. physicalKey).
 export const KEYS = {
-  profiles: 'md.profiles', // [{ id, kind: 'email' | 'phone', login, createdAt }] — общий для браузера
+  profiles: 'md.profiles', // локальные профили и хеши их паролей — общий для браузера
   currentProfile: 'md.currentProfile', // id профиля, открытого сейчас — общий
   accounts: 'md.accounts', // [id профилей, в которые выполнен вход] — меню «Аккаунт», общий
   bpmCache: 'md.bpmCache', // { trackId: BPM | 0 } — BPM из Deezer, 0 = не найден — общий
@@ -44,8 +44,8 @@ export function physicalKey(key, id = profileId) {
 const cache = new Map() // по физическому ключу
 const listeners = new Map() // по логическому ключу
 
-function read(key, fallback) {
-  const pk = physicalKey(key)
+function read(key, fallback, id) {
+  const pk = physicalKey(key, id)
   if (!cache.has(pk)) {
     const value = readRaw(pk)
     cache.set(pk, value === undefined ? fallback : value)
@@ -55,47 +55,53 @@ function read(key, fallback) {
 
 export const getStored = read
 
-export function setStored(key, valueOrFn, fallback) {
-  const prev = read(key, fallback)
+export function getFreshStored(key, fallback, id) {
+  const value = readRaw(physicalKey(key, id))
+  return value === undefined ? fallback : value
+}
+
+export function setStored(key, valueOrFn, fallback, { id = profileId, fresh = false, keepInMemory = true } = {}) {
+  const prev = fresh ? getFreshStored(key, fallback, id) : read(key, fallback, id)
   const next = typeof valueOrFn === 'function' ? valueOrFn(prev) : valueOrFn
-  const pk = physicalKey(key)
-  cache.set(pk, next)
+  const pk = physicalKey(key, id)
+  let saved = true
   try {
     if (next === undefined) localStorage.removeItem(pk)
     else localStorage.setItem(pk, JSON.stringify(next))
   } catch {
-    // например, переполнено хранилище — значение остаётся только в памяти
+    saved = false
+    if (!keepInMemory) return false
   }
-  listeners.get(key)?.forEach((l) => l())
+  cache.set(pk, next)
+  if (GLOBAL_KEYS.has(key) || id === profileId) listeners.get(key)?.forEach((l) => l())
+  return saved
 }
 
 // Вход в профиль (id) или выход (null): все ключи профиля начинают указывать на его данные.
 export function setCurrentProfile(id) {
+  const previous = profileId
   profileId = id || null
-  setStored(KEYS.currentProfile, profileId ?? undefined)
+  if (!setStored(KEYS.currentProfile, profileId ?? undefined, null, { keepInMemory: false })) {
+    profileId = previous
+    return false
+  }
   listeners.forEach((set) => set.forEach((l) => l()))
+  return true
 }
 
 // Перенос данных прежних версий (общие ключи md.*) в профиль id. Старые ключи удаляются после записи новых.
 export function moveLegacyData(id) {
   for (const key of PROFILE_KEYS) {
-    try {
-      const raw = localStorage.getItem(key)
-      if (raw != null) {
-        localStorage.setItem(physicalKey(key, id), raw)
-        localStorage.removeItem(key)
-      }
-    } catch {
-      // хранилище недоступно — данные остаются на прежнем месте
+    const target = physicalKey(key, id)
+    const raw = localStorage.getItem(key)
+    if (raw != null) {
+      localStorage.setItem(target, raw)
+      localStorage.removeItem(key)
     }
     cache.delete(key)
-    cache.delete(physicalKey(key, id))
+    cache.delete(target)
   }
-  try {
-    localStorage.removeItem(LEGACY_AUTH_KEY)
-  } catch {
-    // ничего страшного: флаг больше не используется
-  }
+  localStorage.removeItem(LEGACY_AUTH_KEY)
 }
 
 function subscribe(key, cb) {
@@ -107,11 +113,12 @@ function subscribe(key, cb) {
 // Значение из localStorage, общее для всех компонентов.
 // fallback должен быть стабильным (константа вне компонента).
 export function useStored(key, fallback) {
+  const id = profileId
   const value = useSyncExternalStore(
     useCallback((cb) => subscribe(key, cb), [key]),
     () => read(key, fallback),
   )
-  const set = useCallback((v) => setStored(key, v, fallback), [key, fallback])
+  const set = useCallback((v) => setStored(key, v, fallback, { id }), [key, fallback, id])
   return [value, set]
 }
 

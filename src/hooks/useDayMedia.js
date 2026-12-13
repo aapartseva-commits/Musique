@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { loadMedia, saveMedia } from '../lib/media.js'
+import { loadMedia, updateMedia } from '../lib/media.js'
+import { KEYS, useStored } from '../lib/storage.js'
 
 // Пока данные дня не загрузились — один и тот же пустой список, иначе useObjectUrls
 // получал бы новый массив на каждой отрисовке и уходил в бесконечный цикл обновлений.
@@ -7,26 +8,28 @@ const NO_ITEMS = Object.freeze([])
 
 // Фото или голосовые записи дня из IndexedDB. kind: 'photos' | 'voice'
 export function useDayMedia(kind, dateKey) {
-  const [state, setState] = useState({ date: null, items: [] })
+  const [profileId] = useStored(KEYS.currentProfile, null)
+  const [state, setState] = useState({ date: null, profileId: null, items: [] })
 
   useEffect(() => {
     let alive = true
-    loadMedia(kind, dateKey).then((items) => alive && setState({ date: dateKey, items }))
+    loadMedia(kind, dateKey, profileId)
+      .then((items) => alive && setState({ date: dateKey, profileId, items }))
+      .catch(() => {})
     return () => {
       alive = false
     }
-  }, [kind, dateKey])
+  }, [kind, dateKey, profileId])
 
   const update = useCallback(
     async (fn) => {
-      const next = fn(await loadMedia(kind, dateKey))
-      await saveMedia(kind, dateKey, next)
-      setState({ date: dateKey, items: next })
+      const items = await updateMedia(kind, dateKey, fn, profileId)
+      setState({ date: dateKey, profileId, items })
     },
-    [kind, dateKey],
+    [kind, dateKey, profileId],
   )
 
-  const ready = state.date === dateKey
+  const ready = state.date === dateKey && state.profileId === profileId
   return { items: ready ? state.items : NO_ITEMS, ready, update }
 }
 

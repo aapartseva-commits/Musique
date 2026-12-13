@@ -1,16 +1,26 @@
-# React + Vite
+# Musique
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Локальный музыкальный дневник. Календарь связывает историю прослушиваний Яндекс Музыки с текстовыми заметками, фотографиями и голосовыми записями за день.
 
-Currently, two official plugins are available:
+## Запуск
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Для запуска подойдёт Node.js 22.12 или новее. Из папки проекта выполните:
 
-## React Compiler
+```sh
+npm ci
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Откройте [Musique](http://localhost:5173/). Если порт занят, адрес появится в терминале. Данные привязаны к браузерному профилю и адресу, поэтому у другого порта своё хранилище.
 
-## Expanding the Oxlint configuration
+При первом входе укажите почту или телефон, задайте отдельный пароль для Musique и повторите его. Профиль хранится в браузере. На странице подключения можно подключить Яндекс Музыку или нажать «← Назад», чтобы открыть дневник без синхронизации.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Токен Яндекс Музыки вводится в приложении и хранится в памяти локального сервера. Для синхронизации запускайте `npm run dev`. Статическая сборка не содержит посредника Яндекс Музыки.
+
+## Проверки и документы
+
+- `npm run lint` проверяет исходники.
+- `npm run build` собирает приложение в `dist/`.
+- [PRD](PRD.md) описывает сценарии и историю изменений.
+- [Архитектура](ARCHITECTURE.md) описывает устройство проекта и модель данных.
+- [Дизайн-система](DESIGN.md) задаёт внешний вид.

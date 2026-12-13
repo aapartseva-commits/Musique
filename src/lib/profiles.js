@@ -1,14 +1,49 @@
-// Локальные профили: вход по почте или телефону без пароля и кода подтверждения.
-// Это способ разделить данные в одном браузере, а не защита: войти можно под любой почтой.
-import { keys as idbKeys, get, set, del } from 'idb-keyval'
-import { KEYS, getStored, setStored, setCurrentProfile, moveLegacyData, EMPTY_ARR, EMPTY_OBJ } from './storage.js'
-import { mediaKey, newId } from './media.js'
+// Локальные профили в браузере. Почта и телефон служат идентификаторами, пароль проверяется локально.
+import { KEYS, getFreshStored, getStored, setStored, setCurrentProfile, moveLegacyData, EMPTY_ARR, EMPTY_OBJ } from './storage.js'
+import { moveLegacyMedia, newId } from './media.js'
+import { makePasswordHash, verifyPassword } from './profilePassword.js'
 
 export const LOGIN_ERRORS = {
   email: 'Введите почту',
   phone: 'Введите номер телефона',
   password: 'Введите пароль',
+  passwordConfirmation: 'Повторите пароль',
+  passwordsDiffer: 'Пароли не совпадают',
   wrongPassword: 'Неверный пароль',
+}
+
+const migrationError = 'Не удалось перенести сохранённые данные в профиль. Попробуйте войти ещё раз.'
+const profileSaveError = 'Не удалось сохранить профиль в браузере. Проверьте, есть ли свободное место.'
+const persistentWrite = { keepInMemory: false }
+let profileOperations = Promise.resolve()
+
+function withProfileLock(operation) {
+  const next = profileOperations.then(() => {
+    const locks = globalThis.navigator?.locks
+    return locks ? locks.request('musique:profiles', operation) : operation()
+  })
+  profileOperations = next.catch(() => {})
+  return next
+}
+
+function saveProfiles(profiles) {
+  if (!setStored(KEYS.profiles, profiles, EMPTY_ARR, persistentWrite)) throw new Error(profileSaveError)
+}
+
+export const needsPasswordSetup = (profile) => !profile?.passwordHash && !profile?.password
+
+async function readAndUpgradeProfiles() {
+  const profiles = getFreshStored(KEYS.profiles, EMPTY_ARR)
+  if (!profiles.some((profile) => Object.hasOwn(profile, 'password'))) return profiles
+  const upgraded = await Promise.all(profiles.map(async ({ password, ...profile }) => (
+    password && !profile.passwordHash ? { ...profile, passwordHash: await makePasswordHash(password) } : profile
+  )))
+  saveProfiles(upgraded)
+  return upgraded
+}
+
+export function upgradeStoredPasswords() {
+  return withProfileLock(readAndUpgradeProfiles)
 }
 
 // Почта (kind = 'email') или телефон (kind = 'phone') → { kind, login } в едином виде, иначе null.
@@ -42,58 +77,64 @@ export function currentProfile() {
   return id ? getStored(KEYS.profiles, EMPTY_ARR).find((p) => p.id === id) ?? null : null
 }
 
-// Фото и голос прежних версий (photos:… и voice:… без префикса) → в профиль id.
-// Новая запись делается раньше удаления старой, так что при сбое ничего не теряется.
-async function moveLegacyMedia(id) {
-  const all = await idbKeys()
-  for (const key of all) {
-    const m = typeof key === 'string' && key.match(/^(photos|voice):(\d{4}-\d{2}-\d{2})$/)
-    if (!m) continue
-    await set(mediaKey(m[1], m[2], id), await get(key))
-    await del(key)
+async function completeLegacyMigration(id) {
+  const controller = new AbortController()
+  const error = new Error(migrationError)
+  const timer = setTimeout(() => controller.abort(error), 8000)
+  const timedOut = new Promise((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(error), { once: true })
+  })
+  try {
+    await Promise.race([moveLegacyMedia(id, controller.signal), timedOut])
+    moveLegacyData(id)
+  } catch {
+    throw error
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-// Войти: найти профиль по почте или телефону и проверить пароль.
-// Если профиль не найден — создать новый с этим паролем.
-// beforeSwitch вызывается, только если открывается другой профиль (например, чтобы отключить токен Яндекса).
-export async function signIn(raw, kind, password, { beforeSwitch } = {}) {
-  const parsed = parseLogin(raw, kind)
-  if (!parsed) throw new Error(LOGIN_ERRORS[kind])
-  const profiles = getStored(KEYS.profiles, EMPTY_ARR)
-  let profile = profiles.find((p) => p.login === parsed.login)
-  const isNew = !profile
-  if (isNew) {
+export function signIn(raw, kind, password, { passwordConfirmation, beforeSwitch } = {}) {
+  return withProfileLock(async () => {
+    const parsed = parseLogin(raw, kind)
+    if (!parsed) throw new Error(LOGIN_ERRORS[kind])
     if (!password) throw new Error(LOGIN_ERRORS.password)
-    profile = { id: newId(), ...parsed, password, createdAt: Date.now() }
-    if (profiles.length === 0) {
-      // Если IndexedDB не отвечает, профиль не создаётся и прежние данные остаются на месте.
-      let timer
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Не удалось перенести сохранённые фото и голос в профиль. Перезагрузите страницу и попробуйте ещё раз.')),
-          8000,
-        )
-      })
-      try {
-        await Promise.race([moveLegacyMedia(profile.id), timeout])
-      } finally {
-        clearTimeout(timer)
+    let profiles = await readAndUpgradeProfiles()
+    let profile = profiles.find((entry) => entry.login === parsed.login)
+    const isNew = !profile
+    if (needsPasswordSetup(profile)) {
+      if (!passwordConfirmation) throw new Error(LOGIN_ERRORS.passwordConfirmation)
+      if (password !== passwordConfirmation) throw new Error(LOGIN_ERRORS.passwordsDiffer)
+      const passwordHash = await makePasswordHash(password)
+      if (isNew) {
+        profile = { id: newId(), ...parsed, passwordHash, createdAt: Date.now() }
+        if (profiles.length === 0) profile.pendingLegacyMigration = true
+        profiles = [...profiles, profile]
+      } else {
+        profile = { ...profile, passwordHash }
+        profiles = profiles.map((entry) => entry.id === profile.id ? profile : entry)
       }
-      moveLegacyData(profile.id)
+      // Идентификатор первого профиля должен пережить таймаут до начала переноса.
+      saveProfiles(profiles)
+    } else if (!(await verifyPassword(password, profile.passwordHash))) {
+      throw new Error(LOGIN_ERRORS.wrongPassword)
     }
-    setStored(KEYS.profiles, (prev) => [...prev, profile], EMPTY_ARR)
-  } else {
-    if (!password) throw new Error(LOGIN_ERRORS.password)
-    // Старые профили без пароля — допускаем вход
-    if (profile.password != null && profile.password !== password) throw new Error(LOGIN_ERRORS.wrongPassword)
-  }
-  if (profile.id !== getStored(KEYS.currentProfile, null)) await beforeSwitch?.()
-  const ids = signedInIds()
-  if (!ids.includes(profile.id)) setStored(KEYS.accounts, [...ids, profile.id])
-  setCurrentProfile(profile.id)
-  const hasHistory = Object.keys(getStored(KEYS.history, EMPTY_OBJ)).length > 0
-  return { profile, isNew, hasHistory }
+
+    if (profile.pendingLegacyMigration) {
+      await completeLegacyMigration(profile.id)
+      const { pendingLegacyMigration: _, ...migrated } = profile
+      profile = migrated
+      saveProfiles(profiles.map((entry) => entry.id === profile.id ? profile : entry))
+    }
+    if (profile.id !== getStored(KEYS.currentProfile, null)) await beforeSwitch?.()
+    const ids = getFreshStored(KEYS.accounts, signedInIds())
+    if (!ids.includes(profile.id) && !setStored(KEYS.accounts, [...ids, profile.id], EMPTY_ARR, persistentWrite)) {
+      throw new Error(profileSaveError)
+    }
+    if (!setCurrentProfile(profile.id)) throw new Error(profileSaveError)
+    const hasHistory = Object.keys(getStored(KEYS.history, EMPTY_OBJ)).length > 0
+    return { profile, isNew, hasHistory }
+  })
 }
 
 // Переключиться на другой аккаунт из списка вошедших.

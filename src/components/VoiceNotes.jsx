@@ -17,19 +17,18 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
   const urls = useObjectUrls(items)
   const [saveError, setSaveError] = useState(null)
   const transcribeRef = useRef(false)
-  // Текущая запись: распознанные фразы и id, когда аудио уже сохранено.
+  const startingRef = useRef(false)
+  // Текущая запись: распознанные фразы и операция сохранения аудио.
   const sessionRef = useRef(null)
 
   const saveFailed = () => setSaveError('Не удалось сохранить запись — возможно, в браузере закончилось место')
 
   const recorder = useVoiceRecorder((blob) => {
     const session = sessionRef.current
-    const id = newId()
-    update((list) => [...list, { id, blob, createdAt: Date.now(), transcript: [...(session?.phrases || [])] }])
-      .then(() => {
-        if (session) session.savedId = id
-      })
-      .catch(saveFailed)
+    if (!session) return
+    const { id } = session
+    session.saving = update((list) => [...list, { id, blob, createdAt: Date.now(), transcript: [...session.phrases] }])
+    session.saving.catch(saveFailed)
   })
 
   const speech = useSpeechDictation((phrase) => {
@@ -37,10 +36,11 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
     const session = sessionRef.current
     if (!session) return
     session.phrases.push(phrase)
-    // Фраза распознана уже после сохранения аудио — дописываем её в сохранённую запись.
-    if (session.savedId) {
-      const phrases = [...session.phrases]
-      update((list) => list.map((x) => (x.id === session.savedId ? { ...x, transcript: phrases } : x))).catch(saveFailed)
+    // Поздние фразы дописываются после первой записи аудио, в том числе во время её сохранения.
+    if (session.saving) {
+      session.saving.then(() => update((list) => list.map((x) => (
+        x.id === session.id ? { ...x, transcript: [...session.phrases] } : x
+      )))).catch(saveFailed)
     }
   })
 
@@ -50,11 +50,17 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
   }, [recorder.recording, speech])
 
   const start = async () => {
+    if (startingRef.current) return
+    startingRef.current = true
     setSaveError(null)
-    sessionRef.current = { phrases: [], savedId: null }
-    const ok = await recorder.start()
-    transcribeRef.current = ok && speech.supported
-    if (transcribeRef.current) speech.start()
+    sessionRef.current = { id: newId(), phrases: [], saving: null }
+    try {
+      const ok = await recorder.start()
+      transcribeRef.current = ok && speech.supported
+      if (transcribeRef.current) speech.start()
+    } finally {
+      startingRef.current = false
+    }
   }
 
   const stop = () => {

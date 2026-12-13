@@ -30,8 +30,8 @@ const removePhrases = (text, phrases) => {
 }
 
 // Отметка «Сохранено ✓»: через delay после последнего изменения, видна 2 секунды.
-function useSavedFlash() {
-  const [visible, setVisible] = useState(false)
+function useSaveStatus() {
+  const [status, setStatus] = useState('idle')
   const timers = useRef([])
   const clear = () => {
     timers.current.forEach(clearTimeout)
@@ -39,14 +39,15 @@ function useSavedFlash() {
   }
   useEffect(() => clear, [])
   return [
-    visible,
-    useCallback((delay = 600) => {
+    status,
+    useCallback((saved, delay = 600) => {
       clear()
-      setVisible(false)
+      setStatus(saved ? 'idle' : 'error')
+      if (!saved) return
       timers.current.push(
         setTimeout(() => {
-          setVisible(true)
-          timers.current.push(setTimeout(() => setVisible(false), 2000))
+          setStatus('saved')
+          timers.current.push(setTimeout(() => setStatus('idle'), 2000))
         }, delay),
       )
     }, []),
@@ -56,7 +57,7 @@ function useSavedFlash() {
 // Заметка дня: фото, текст (сохраняется автоматически) и голосовые записи с расшифровкой.
 export default function DayNote({ date }) {
   const [notes, setNotes] = useStored(KEYS.notes, EMPTY_OBJ)
-  const [savedVisible, flashSaved] = useSavedFlash()
+  const [saveStatus, showSaveStatus] = useSaveStatus()
   const text = notes[date] || ''
 
   const setText = useCallback(
@@ -73,18 +74,16 @@ export default function DayNote({ date }) {
 
   const onTranscript = useCallback(
     (phrase) => {
-      setText((t) => append(t, phrase))
-      flashSaved(0)
+      showSaveStatus(setText((t) => append(t, phrase)), 0)
     },
-    [setText, flashSaved],
+    [setText, showSaveStatus],
   )
 
   const onRemoveTranscript = useCallback(
     (phrases) => {
-      setText((t) => removePhrases(t, phrases))
-      flashSaved(0)
+      showSaveStatus(setText((t) => removePhrases(t, phrases)), 0)
     },
-    [setText, flashSaved],
+    [setText, showSaveStatus],
   )
 
   return (
@@ -99,16 +98,16 @@ export default function DayNote({ date }) {
         variant="default"
         className="note-text"
         value={text}
-        onChange={(e) => {
-          setText(e.currentTarget.value)
-          flashSaved()
-        }}
+        onChange={(e) => showSaveStatus(setText(e.currentTarget.value))}
         placeholder="Что сегодня произошло?"
         autosize
         minRows={8}
       />
       <div className="note-status" aria-live="polite">
-        <Transition mounted={savedVisible} transition="fade" duration={200}>
+        {saveStatus === 'error' && (
+          <Text size="sm" c="red">Не удалось сохранить заметку. Скопируйте текст перед закрытием страницы.</Text>
+        )}
+        <Transition mounted={saveStatus === 'saved'} transition="fade" duration={200}>
           {(styles) => (
             <Text size="sm" c="green" className="saved" style={styles}>
               Сохранено ✓

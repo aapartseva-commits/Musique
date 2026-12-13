@@ -6,7 +6,7 @@ import { fetchTrackMeta } from '../lib/trackMeta.js'
 import { formatDuration } from '../lib/stats.js'
 import { newId } from '../lib/media.js'
 
-const EMPTY = { link: '', artist: '', title: '', duration: '', genre: '', bpm: '' }
+const EMPTY = { link: '', artist: '', title: '', duration: '', genre: '', bpm: '', autoFilled: [] }
 const FIELD_NAMES = { artist: 'исполнитель', title: 'название', durationSec: 'длительность', genre: 'жанр', bpm: 'BPM' }
 const REQUIRED = ['artist', 'title']
 
@@ -29,32 +29,53 @@ export default function AddTrackForm({ date, onAdd }) {
   const [lookup, setLookup] = useState({ state: 'idle', text: null }) // idle | loading | done | error
   const lookupId = useRef(0)
 
-  const setValue = (field, value) => setForm((f) => ({ ...f, [field]: value }))
+  const setValue = (field, value) => setForm((f) => ({
+    ...f,
+    [field]: value,
+    autoFilled: f.autoFilled.filter((name) => name !== field),
+  }))
   const fromEvent = (field) => (e) => setValue(field, e.currentTarget.value)
+
+  const setLink = (link) => {
+    lookupId.current++
+    setLookup({ state: 'idle', text: null })
+    setForm((previous) => {
+      const next = { ...previous, link, autoFilled: [] }
+      for (const field of previous.autoFilled) next[field] = ''
+      return next
+    })
+  }
 
   // Автозаполнение: через полсекунды после ввода ссылки известного сервиса.
   useEffect(() => {
     const link = parseTrackLink(form.link)
     if (!link) return
     const id = ++lookupId.current
+    let active = true
     const timer = setTimeout(async () => {
       setLookup({ state: 'loading', text: `Ищу данные трека в ${IN_SERVICE[link.service] || link.label}…` })
       try {
         const { meta, note } = await fetchTrackMeta(link)
-        if (id !== lookupId.current) return
+        if (!active || id !== lookupId.current) return
         const filled = Object.keys(meta)
         if (!filled.length) {
           setLookup({ state: 'done', text: note || `${link.label} не отдал данные трека — заполните поля сами.` })
           return
         }
-        setForm((f) => ({
-          ...f,
-          artist: f.artist || meta.artist || '',
-          title: f.title || meta.title || '',
-          duration: f.duration || (meta.durationSec ? formatDuration(meta.durationSec) : ''),
-          genre: f.genre || meta.genre || '',
-          bpm: f.bpm === '' && meta.bpm ? meta.bpm : f.bpm,
-        }))
+        setForm((previous) => {
+          if (previous.link !== form.link) return previous
+          const suggestions = {
+            artist: meta.artist,
+            title: meta.title,
+            duration: meta.durationSec ? formatDuration(meta.durationSec) : undefined,
+            genre: meta.genre,
+            bpm: meta.bpm,
+          }
+          const updates = Object.fromEntries(
+            Object.entries(suggestions).filter(([field, value]) => previous[field] === '' && value),
+          )
+          return { ...previous, ...updates, autoFilled: Object.keys(updates) }
+        })
         const missing = Object.keys(FIELD_NAMES).filter((k) => !filled.includes(k))
         const required = missing.filter((k) => REQUIRED.includes(k)).map((k) => FIELD_NAMES[k])
         const optional = missing.filter((k) => !REQUIRED.includes(k)).map((k) => FIELD_NAMES[k])
@@ -66,10 +87,13 @@ export default function AddTrackForm({ date, onAdd }) {
             (optional.length ? ` По желанию: ${optional.join(', ')}.` : ''),
         })
       } catch {
-        if (id === lookupId.current) setLookup({ state: 'error', text: `Не удалось получить данные из ${FROM_SERVICE[link.service] || link.label} — заполните поля сами.` })
+        if (active && id === lookupId.current) setLookup({ state: 'error', text: `Не удалось получить данные из ${FROM_SERVICE[link.service] || link.label} — заполните поля сами.` })
       }
     }, 500)
-    return () => clearTimeout(timer)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
   }, [form.link])
 
   const submit = (e) => {
@@ -129,11 +153,7 @@ export default function AddTrackForm({ date, onAdd }) {
           placeholder="https://…"
           inputMode="url"
           value={form.link}
-          onChange={(e) => {
-            const value = e.currentTarget.value
-            setValue('link', value)
-            if (!parseTrackLink(value)) setLookup({ state: 'idle', text: null })
-          }}
+          onChange={(e) => setLink(e.currentTarget.value)}
           error={errors.link}
         />
         {linkValid && lookup.text && (

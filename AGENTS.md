@@ -15,7 +15,7 @@
 
 - **Автотестов нет** — так решено на этом этапе. Проверка — lint, build и браузер (см. `/verify`).
 - **Vite перезапускает сервер** при правке `dev/yandexProxy.js`, `vite.config.js` и lock-файла. Состояние посредника переживает перезапуск, потому что хранится в `globalThis`. Полная остановка `npm run dev` стирает токен.
-- Git не инициализирован. Коммиты — только по просьбе пользователя.
+- Git инициализирован в корне проекта. Коммиты — только по просьбе пользователя.
 
 ## 2. Важные документы
 | Файл | Что там | Когда читать |
@@ -27,7 +27,7 @@
 | [HANDOFF.md](HANDOFF.md) | памятка для нового чата: состояние и что осталось | в начале нового чата («Прочитай HANDOFF.md») |
 | AGENTS.md | этот файл: процесс работы | загружается из CLAUDE.md |
 | `.claude/skills/`, `.claude/agents/` | 7 skills цикла и 4 агента-проверяющих | вызываются командой или агентом |
-| [README.md](README.md) | пока шаблон Vite, заменить | — |
+| [README.md](README.md) | запуск и ссылки на документацию | — |
 
 Ключевой код: посредник — [dev/yandexProxy.js](dev/yandexProxy.js); маршруты и синхронизация — [src/App.jsx](src/App.jsx); экраны — `src/screens/`; логика — [src/lib/yandex.js](src/lib/yandex.js), [src/lib/stats.js](src/lib/stats.js), [src/lib/bpm.js](src/lib/bpm.js), [src/lib/trackMeta.js](src/lib/trackMeta.js); тема — [src/theme.js](src/theme.js) и [src/index.css](src/index.css).
 

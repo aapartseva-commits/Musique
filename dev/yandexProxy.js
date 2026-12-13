@@ -30,13 +30,16 @@ const S = (globalThis[Symbol.for('musique.yandexProxy')] ??= {
   restarts: -1,
 })
 S.restarts += 1
+S.connectionAttempt ??= 0
 
-async function request(host, path) {
+const isCurrentConnection = ({ token, account }) => S.token === token && S.account === account
+
+async function request(host, path, token) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   try {
     const res = await fetch(`${host}${path}`, {
-      headers: { ...HEADERS, Authorization: `OAuth ${S.token}` },
+      headers: { ...HEADERS, Authorization: `OAuth ${token}` },
       signal: ctrl.signal,
     })
     let body = null
@@ -45,7 +48,13 @@ async function request(host, path) {
     } catch {
       // ответ не JSON
     }
-    return { status: res.status, ok: res.ok, result: body?.result ?? null, message: body?.error?.message ?? null }
+    const message = body?.error?.message
+    return {
+      status: res.status,
+      ok: res.ok,
+      result: body?.result ?? null,
+      message: typeof message === 'string' ? message.replaceAll(token, '[скрыто]') : null,
+    }
   } catch (e) {
     return { status: 0, ok: false, result: null, error: e.name === 'AbortError' ? 'таймаут' : 'сеть недоступна' }
   } finally {
@@ -54,10 +63,10 @@ async function request(host, path) {
 }
 
 // Сначала основной хост, при ошибке — запасной.
-async function ym(path) {
+async function ym(path, token) {
   let last = null
   for (const host of HOSTS) {
-    last = await request(host, path)
+    last = await request(host, path, token)
     if (last.ok) return last
   }
   return last
@@ -72,8 +81,8 @@ const trackOf = (m) =>
     durationSec: m.durationMs ? Math.round(m.durationMs / 1000) : null,
   }
 
-async function history() {
-  const r = await ym('/music-history?fullModelsCount=200')
+async function history({ token }) {
+  const r = await ym('/music-history?fullModelsCount=200', token)
   if (!r.ok) throw new Error(r.message || r.error || `Яндекс ответил ${r.status}`)
   const tabs = r.result?.historyTabs || []
 
@@ -93,7 +102,7 @@ async function history() {
   const missing = [...new Set(days.flatMap((d) => d.plays.map((p) => p.trackId)))].filter((id) => id && !known.has(id))
   for (let i = 0; i < missing.length; i += 100) {
     const batch = missing.slice(i, i + 100)
-    const tr = await ym(`/tracks?track-ids=${batch.join(',')}`)
+    const tr = await ym(`/tracks?track-ids=${batch.join(',')}`, token)
     if (tr.ok && Array.isArray(tr.result)) for (const m of tr.result) known.set(String(m.id), trackOf(m))
   }
 
@@ -107,9 +116,9 @@ async function history() {
   }
 }
 
-async function genres() {
-  if (S.genresCache) return S.genresCache
-  const r = await ym('/genres')
+async function genres(connection) {
+  if (isCurrentConnection(connection) && S.genresCache) return S.genresCache
+  const r = await ym('/genres', connection.token)
   const map = {}
   const walk = (list) => {
     for (const g of list || []) {
@@ -119,24 +128,24 @@ async function genres() {
     }
   }
   if (r.ok) walk(r.result)
-  S.genresCache = map
+  if (r.ok && isCurrentConnection(connection)) S.genresCache = map
   return map
 }
 
-async function probe() {
-  const uid = S.account.uid
+async function probe({ token, account }) {
+  const uid = account.uid
   const checks = []
   const add = (name, path, r, summary) => checks.push({ name, path, status: r.status, ok: r.ok, error: r.error || r.message, ...summary })
 
-  const likes = await ym(`/users/${uid}/likes/tracks`)
-  add('Лайки (треки)', `/users/${uid}/likes/tracks`, likes, { count: likes.result?.library?.tracks?.length ?? 0 })
-  const h = await ym('/music-history?fullModelsCount=5')
+  const likes = await ym(`/users/${uid}/likes/tracks`, token)
+  add('Лайки (треки)', '/users/…/likes/tracks', likes, { count: likes.result?.library?.tracks?.length ?? 0 })
+  const h = await ym('/music-history?fullModelsCount=5', token)
   const tabs = h.result?.historyTabs || []
   add('История прослушиваний', '/music-history?fullModelsCount=…', h, {
     count: tabs.reduce((s, t) => s + (t.items || []).reduce((a, i) => a + (i.tracks || []).length, 0), 0),
     dates: tabs.slice(0, 4).map((t) => `${t.date}: ${(t.items || []).reduce((a, i) => a + (i.tracks || []).length, 0)}`),
   })
-  const g = await ym('/genres')
+  const g = await ym('/genres', token)
   add('Жанры', '/genres', g, { count: Array.isArray(g.result) ? g.result.length : 0 })
 
   const verdict = h.ok && tabs.length
@@ -186,42 +195,47 @@ export default function yandexProxy() {
             return send(res, 200, { connected, login: S.account?.login ?? null, hasPlus: S.account?.hasPlus ?? null, serverRestarts: S.restarts })
           }
           if (path === '/token' && req.method === 'POST') {
+            const attempt = ++S.connectionAttempt
             const { token: t } = await readJson(req)
             if (typeof t !== 'string' || !/^[\w.-]{20,200}$/.test(t.trim())) return send(res, 400, { error: 'Токен выглядит неправильно' })
-            // При замене неверный токен не должен стирать рабочий — при ошибке возвращаем прежний.
-            const prevToken = S.token
-            const prevAccount = S.account
-            S.token = t.trim()
-            const r = await ym('/account/status')
+            // Проверяем отдельно: остальные запросы продолжают работать с подтверждённым подключением.
+            if (attempt !== S.connectionAttempt) return send(res, 409, { error: 'Подключение уже изменилось' })
+            const candidate = t.trim()
+            const r = await ym('/account/status', candidate)
+            if (attempt !== S.connectionAttempt) return send(res, 409, { error: 'Подключение уже изменилось' })
             const acc = r.result?.account
             if (!r.ok || !acc?.uid) {
-              S.token = prevToken
-              S.account = prevAccount
               const why = r.status === 401 ? 'токен не подходит или устарел' : r.status === 403 ? 'Яндекс отклонил запрос (403)' : r.error || `ошибка ${r.status}`
               return send(res, 400, { error: `Не удалось подключиться: ${why}` })
             }
+            S.token = candidate
             S.account = { uid: acc.uid, login: acc.login ?? null, hasPlus: Boolean(r.result?.plus?.hasPlus) }
             S.genresCache = null
             return send(res, 200, { connected: true, login: S.account.login, hasPlus: S.account.hasPlus })
           }
           if (path === '/token' && req.method === 'DELETE') {
+            S.connectionAttempt++
             S.token = null
             S.account = null
             S.genresCache = null
             return send(res, 200, { connected: false })
           }
           if (!connected) return send(res, 401, { error: 'Яндекс Музыка не подключена' })
-          if (path === '/history' && req.method === 'GET') return send(res, 200, await history())
-          if (path === '/genres' && req.method === 'GET') return send(res, 200, { genres: await genres() })
-          if (path === '/probe' && req.method === 'GET') return send(res, 200, await probe())
+          const connection = { token: S.token, account: S.account }
+          const sendCurrent = (data) => isCurrentConnection(connection)
+            ? send(res, 200, data)
+            : send(res, 409, { error: 'Подключение Яндекс Музыки изменилось. Повторите запрос.' })
+          if (path === '/history' && req.method === 'GET') return sendCurrent(await history(connection))
+          if (path === '/genres' && req.method === 'GET') return sendCurrent({ genres: await genres(connection) })
+          if (path === '/probe' && req.method === 'GET') return sendCurrent(await probe(connection))
           if (path === '/track' && req.method === 'GET') {
             const id = new URL(req.url, 'http://localhost').searchParams.get('id') || ''
             if (!/^\d{1,15}$/.test(id)) return send(res, 400, { error: 'Неверный ID трека' })
-            const r = await ym(`/tracks?track-ids=${id}`)
+            const r = await ym(`/tracks?track-ids=${id}`, connection.token)
             const t = r.ok && Array.isArray(r.result) ? trackOf(r.result[0]) : null
             if (!t?.title) return send(res, 404, { error: 'Трек не найден' })
-            const g = t.genreCode ? (await genres())[t.genreCode] : null
-            return send(res, 200, { track: { ...t, genreTitle: g ?? null } })
+            const g = t.genreCode ? (await genres(connection))[t.genreCode] : null
+            return sendCurrent({ track: { ...t, genreTitle: g ?? null } })
           }
           return send(res, 404, { error: 'Нет такого запроса' })
         } catch (e) {
