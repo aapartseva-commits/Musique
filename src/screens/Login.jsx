@@ -1,27 +1,48 @@
 import { useState } from 'react'
-import { Button, Loader, PasswordInput, Stack, Text, TextInput, Title } from '@mantine/core'
-import { AUTH_CONFIG_ERROR, signInMessage, signInWithPassword } from '../data/accounts.js'
+import { Alert, Button, Loader, PasswordInput, Stack, Text, TextInput, Title } from '@mantine/core'
+import {
+  AUTH_CONFIG_ERROR, signInMessage, signInWithPassword, signUpMessage, signUpWithPassword,
+} from '../data/accounts.js'
 
-export default function Login({ loading, sessionError }) {
+export default function Login({ loading, sessionError, notice }) {
+  const [registering, setRegistering] = useState(false)
+  const [email, setEmail] = useState('')
+  const [awaitingEmail, setAwaitingEmail] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
   const unavailable = sessionError === AUTH_CONFIG_ERROR
   const message = error || sessionError
+
+  const switchMode = (next) => {
+    setRegistering(next)
+    setAwaitingEmail(false)
+    setError(null)
+  }
 
   const submit = async (event) => {
     event.preventDefault()
     if (busy || unavailable) return
     const form = event.currentTarget
     const data = new FormData(form)
-    const email = data.get('email').trim()
+    const address = data.get('email').trim()
     const password = data.get('password')
+    if (registering && password !== data.get('repeatPassword')) {
+      setError('Пароли не совпадают.')
+      return
+    }
     form.elements.password.value = ''
+    if (registering) form.elements.repeatPassword.value = ''
     setBusy(true)
     setError(null)
     try {
-      await signInWithPassword(email, password)
-    } catch (err) {
-      setError(signInMessage(err))
+      if (registering) {
+        const result = await signUpWithPassword(address, password)
+        if (result.awaitingEmail) setAwaitingEmail(true)
+      } else {
+        await signInWithPassword(address, password)
+      }
+    } catch (failure) {
+      setError(registering ? signUpMessage(failure) : signInMessage(failure))
     } finally {
       setBusy(false)
     }
@@ -35,12 +56,21 @@ export default function Login({ loading, sessionError }) {
           <Loader size="sm" aria-hidden="true" />
           <Text c="dimmed" role="status">Проверяем вход…</Text>
         </>
+      ) : awaitingEmail ? (
+        <>
+          <Alert title="Проверьте почту" role="status" ta="left">
+            Откройте письмо со ссылкой для подтверждения адреса {email}. Если письма нет, проверьте папку «Спам».
+          </Alert>
+          <Button variant="subtle" onClick={() => switchMode(false)}>Перейти ко входу</Button>
+        </>
       ) : (
         <>
           <Text c="dimmed" size="lg">
-            Итоги каждого дня в Яндекс Музыке рядом с вашей записью за этот день: текстом, голосом и фотографиями.
+            {registering
+              ? 'Создайте аккаунт, чтобы вести свой музыкальный дневник.'
+              : 'Итоги каждого дня в Яндекс Музыке рядом с вашей записью за этот день: текстом, голосом и фотографиями.'}
           </Text>
-          <form className="login-form" onSubmit={submit} aria-busy={busy}>
+          <form key={registering ? 'signup' : 'signin'} className="login-form" onSubmit={submit} aria-busy={busy}>
             <TextInput
               name="email"
               label="Почта"
@@ -48,6 +78,8 @@ export default function Login({ loading, sessionError }) {
               type="email"
               inputMode="email"
               autoComplete="username"
+              value={email}
+              onChange={(event) => setEmail(event.currentTarget.value)}
               required
               disabled={busy || unavailable}
             />
@@ -56,15 +88,31 @@ export default function Login({ loading, sessionError }) {
               mt="md"
               label="Пароль"
               placeholder="Введите пароль"
-              autoComplete="current-password"
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              description={registering ? 'Не менее 6 символов' : undefined}
+              minLength={registering ? 6 : undefined}
               required
               disabled={busy || unavailable}
             />
+            {registering && (
+              <PasswordInput
+                name="repeatPassword"
+                mt="md"
+                label="Повторите пароль"
+                autoComplete="new-password"
+                required
+                disabled={busy || unavailable}
+              />
+            )}
+            {notice && !registering && !message && <Text mt="sm" size="sm" role="status">{notice}</Text>}
             {message && <Text mt="sm" size="sm" c="red" role="alert">{message}</Text>}
             <Button type="submit" mt="md" fullWidth loading={busy} disabled={unavailable}>
-              Войти
+              {registering ? 'Создать аккаунт' : 'Войти'}
             </Button>
           </form>
+          <Button variant="subtle" onClick={() => switchMode(!registering)} disabled={busy || unavailable}>
+            {registering ? 'Уже есть аккаунт? Войти' : 'Зарегистрироваться'}
+          </Button>
         </>
       )}
     </Stack>

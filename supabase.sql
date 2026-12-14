@@ -258,4 +258,78 @@ create policy musique_storage_delete_own
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
 
+-- Обновление всех полученных дней выполняется атомарно с отметкой синхронизации.
+create or replace function public.replace_yandex_history(p_user_id uuid, p_days jsonb, p_account_id text)
+returns timestamptz
+language plpgsql security invoker set search_path = ''
+as $$
+declare
+  v_day jsonb;
+  v_date date;
+  v_time timestamptz;
+begin
+  if auth.uid() is distinct from p_user_id or p_user_id is null then
+    raise exception 'Access denied' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_days) is distinct from 'array' then
+    raise exception 'Expected a history array' using errcode = '22023';
+  end if;
+
+  -- Блокировка строки сериализует синхронизацию этого пользователя.
+  insert into public.yandex_sync_state(user_id, yandex_account_id, last_synced_at)
+    values (p_user_id, p_account_id, now())
+  on conflict (user_id) do update
+    set yandex_account_id = excluded.yandex_account_id, last_synced_at = clock_timestamp()
+  returning last_synced_at into v_time;
+
+  for v_day in select value from jsonb_array_elements(p_days) loop
+    v_date := (v_day->>'day')::date;
+    insert into public.yandex_history_days(user_id, day) values (p_user_id, v_date)
+      on conflict do nothing;
+    delete from public.yandex_plays where user_id = p_user_id and day = v_date;
+
+    insert into public.yandex_plays(
+      user_id, day, ordinal, id, track_id, artist, title, genre, duration_sec, context
+    )
+    select p_user_id, v_date, (n - 1)::integer, v_date::text || '-' || (n - 1)::text,
+      play->>'track_id', play->>'artist', play->>'title', play->>'genre',
+      (play->>'duration_sec')::integer, play->>'context'
+    from jsonb_array_elements(v_day->'plays') with ordinality as rows(play, n);
+  end loop;
+  return v_time;
+end
+$$;
+
+create or replace function public.remove_manual_track(p_user_id uuid, p_id text)
+returns void
+language plpgsql security invoker set search_path = ''
+as $$
+declare
+  v_track public.manual_tracks;
+  v_key text;
+begin
+  if auth.uid() is distinct from p_user_id or p_user_id is null then
+    raise exception 'Access denied' using errcode = '42501';
+  end if;
+  delete from public.manual_tracks where user_id = p_user_id and id = p_id returning * into v_track;
+  if not found then return; end if;
+  v_key := case v_track.service when 'yandex' then 'ya' else v_track.service end || ':' || v_track.service_id;
+  delete from public.song_choices
+  where user_id = p_user_id and day = v_track.day and track_key = v_key
+    and not exists (
+      select 1 from public.manual_tracks t where t.user_id = p_user_id and t.day = v_track.day
+        and t.service = v_track.service and t.service_id = v_track.service_id
+    )
+    and not exists (
+      select 1 from public.yandex_plays p where p.user_id = p_user_id and p.day = v_track.day
+        and v_track.service = 'yandex' and p.track_id = v_track.service_id and p.title is not null
+    );
+end
+$$;
+
+revoke all on function public.replace_yandex_history(uuid, jsonb, text) from public, anon, authenticated;
+revoke all on function public.remove_manual_track(uuid, text) from public, anon, authenticated;
+grant execute on function public.replace_yandex_history(uuid, jsonb, text) to authenticated;
+grant execute on function public.remove_manual_track(uuid, text) to authenticated;
+
 commit;

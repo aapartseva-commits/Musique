@@ -2,7 +2,7 @@ import { Button, Select, Stack, Text } from '@mantine/core'
 import { plural } from '../lib/format.js'
 import { formatMinutes } from '../lib/stats.js'
 
-export default function SongOfDay({ summary, onChoose }) {
+export default function SongOfDay({ summary, onChoose, busy }) {
   const { song, autoSong, isChosen, candidates } = summary
   if (!song) return null
 
@@ -22,6 +22,7 @@ export default function SongOfDay({ summary, onChoose }) {
       {candidates.length > 1 && (
         <Select
           mt="xs"
+          disabled={busy}
           label="Заменить:"
           allowDeselect={false}
           data={candidates.map((c) => ({ value: c.key, label: `${c.artist} — ${c.title} (×${c.count})` }))}
@@ -30,7 +31,7 @@ export default function SongOfDay({ summary, onChoose }) {
         />
       )}
       {isChosen && (
-        <Button variant="subtle" size="compact-sm" w="fit-content" px={4} onClick={() => onChoose(null)}>
+        <Button variant="subtle" size="compact-sm" w="fit-content" px={4} disabled={busy} onClick={() => onChoose(null)}>
           Вернуть автоматический выбор
         </Button>
       )}

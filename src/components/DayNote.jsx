@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Paper, Text, Textarea, Title, Transition } from '@mantine/core'
+import { Button, Paper, Text, Textarea, Title } from '@mantine/core'
 import { useJournalNote } from '../data/journal.js'
 import PhotoCarousel from './PhotoCarousel.jsx'
 import VoiceNotes from './VoiceNotes.jsx'
@@ -29,49 +28,10 @@ const removePhrases = (text, phrases) => {
   return t.trim() ? t : ''
 }
 
-// Отметка «Сохранено ✓»: через delay после последнего изменения, видна 2 секунды.
-function useSaveStatus() {
-  const [status, setStatus] = useState('idle')
-  const timers = useRef([])
-  const clear = () => {
-    timers.current.forEach(clearTimeout)
-    timers.current = []
-  }
-  useEffect(() => clear, [])
-  return [
-    status,
-    useCallback((saved, delay = 600) => {
-      clear()
-      setStatus(saved ? 'idle' : 'error')
-      if (!saved) return
-      timers.current.push(
-        setTimeout(() => {
-          setStatus('saved')
-          timers.current.push(setTimeout(() => setStatus('idle'), 2000))
-        }, delay),
-      )
-    }, []),
-  ]
-}
-
-// Заметка дня: фото, текст (сохраняется автоматически) и голосовые записи с расшифровкой.
 export default function DayNote({ date }) {
-  const { text, updateText: setText } = useJournalNote(date)
-  const [saveStatus, showSaveStatus] = useSaveStatus()
-
-  const onTranscript = useCallback(
-    (phrase) => {
-      showSaveStatus(setText((t) => append(t, phrase)), 0)
-    },
-    [setText, showSaveStatus],
-  )
-
-  const onRemoveTranscript = useCallback(
-    (phrases) => {
-      showSaveStatus(setText((t) => removePhrases(t, phrases)), 0)
-    },
-    [setText, showSaveStatus],
-  )
+  const { text, status, updateText, retry } = useJournalNote(date)
+  const onTranscript = (phrase) => updateText((value) => append(value, phrase))
+  const onRemoveTranscript = (phrases) => updateText((value) => removePhrases(value, phrases))
 
   return (
     <Paper withBorder className="card">
@@ -85,22 +45,24 @@ export default function DayNote({ date }) {
         variant="default"
         className="note-text"
         value={text}
-        onChange={(e) => showSaveStatus(setText(e.currentTarget.value))}
+        onChange={(e) => updateText(e.currentTarget.value)}
         placeholder="Что сегодня произошло?"
         autosize
         minRows={8}
       />
       <div className="note-status" aria-live="polite">
-        {saveStatus === 'error' && (
-          <Text size="sm" c="red">Не удалось сохранить заметку. Скопируйте текст перед закрытием страницы.</Text>
-        )}
-        <Transition mounted={saveStatus === 'saved'} transition="fade" duration={200}>
-          {(styles) => (
-            <Text size="sm" c="green" className="saved" style={styles}>
-              Сохранено ✓
+        {(status === 'pending' || status === 'saving') && <Text size="sm" c="dimmed">Сохраняем…</Text>}
+        {status === 'saved' && <Text size="sm" c="green">Сохранено ✓</Text>}
+        {(status === 'error' || status === 'conflict') && (
+          <>
+            <Text size="sm" c="red">
+              {status === 'conflict' ? 'Заметка изменилась в другой вкладке. Ваш текст остался в поле.' : 'Не удалось сохранить заметку. Текст остался в поле.'}
             </Text>
-          )}
-        </Transition>
+            <Button size="compact-sm" variant="subtle" onClick={() => retry(status === 'conflict')}>
+              {status === 'conflict' ? 'Сохранить мою версию' : 'Повторить сохранение заметки'}
+            </Button>
+          </>
+        )}
       </div>
 
       <Title order={3} size="h6" mt="md" mb="xs">

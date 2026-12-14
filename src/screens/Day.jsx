@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ActionIcon, Button, Group, Paper, Text, Title } from '@mantine/core'
 import { confirmDelete } from '../lib/confirm.js'
 import { useDayJournal } from '../data/journal.js'
@@ -35,14 +35,27 @@ export default function Day({ date, banner }) {
   const isToday = date >= today
   const noData = isBeforeHistory(date, historyStart)
 
+  const [mutation, setMutation] = useState(null)
+  const [failed, setFailed] = useState(null)
+  const run = async (kind, action) => {
+    setMutation(kind)
+    setFailed(null)
+    try {
+      await action()
+    } catch {
+      setFailed({ kind, action })
+    } finally {
+      setMutation(null)
+    }
+  }
+
   const removeTrack = async (id) => {
     const track = manual.find((t) => t.id === id)
-    if (track && (await confirmDelete(`Удалить трек «${track.artist} — ${track.title}»?`))) {
-      removeManualTrack(id)
-      // Если этот трек был выбран песней дня и других его прослушиваний нет — снять выбор.
-      const key = plays.find((p) => p.id === id)?.key
-      if (key && chosenSong === key && !plays.some((p) => p.id !== id && p.key === key)) chooseSong(null)
-    }
+    if (mutation || !track || !await confirmDelete(`Удалить трек «${track.artist} — ${track.title}»?`)) return
+    await run('трек', () => removeManualTrack(id))
+  }
+  const choose = (key) => {
+    if (!mutation) return run('выбор песни дня', () => chooseSong(key))
   }
 
   return (
@@ -81,6 +94,12 @@ export default function Day({ date, banner }) {
         </Group>
       </header>
 
+      {failed && (
+        <Group mb="sm" role="alert">
+          <Text size="sm" c="red">Не удалось сохранить изменение ({failed.kind}).</Text>
+          <Button variant="subtle" size="compact-sm" onClick={() => run(failed.kind, failed.action)}>Повторить</Button>
+        </Group>
+      )}
       <div className="day-grid" key={date}>
         <Paper component="section" withBorder className="card area-summary">
           <Title order={2} size="h3" mb="sm">
@@ -88,7 +107,7 @@ export default function Day({ date, banner }) {
           </Title>
           {plays.length > 0 ? (
             <>
-              <SongOfDay summary={summary} onChoose={chooseSong} />
+              <SongOfDay summary={summary} onChoose={choose} busy={Boolean(mutation)} />
               <Title order={3} size="h6" mt="md" mb="xs">
                 Сколько раз звучали треки
                 {summary.totalSec > 0 && (

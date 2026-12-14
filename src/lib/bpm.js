@@ -1,8 +1,8 @@
 // BPM треков из Deezer: Яндекс Музыка темп не отдаёт.
-// Поиск по «исполнитель + название» → трек Deezer → bpm. Результат кэшируется в md.bpmCache (0 = не найден).
+// Поиск по «исполнитель + название» → трек Deezer → bpm. Результат кэшируется в памяти вкладки (0 = не найден).
 // В Deezer уходят только исполнитель и название трека.
 import { getDeezer } from './deezer.js'
-import { readBpmCache, saveTrackBpm } from '../data/journal.js'
+import { readBpmCache, saveTrackBpm } from '../data/bpmCache.js'
 
 const GAP_MS = 150 // не чаще ~7 запросов в секунду (лимит Deezer — 50 за 5 с)
 const queue = []

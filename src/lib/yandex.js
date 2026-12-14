@@ -37,31 +37,37 @@ export const ymDisconnect = (identity, signal) => api('/token', identity, { meth
 export const ymProbe = (identity) => api('/probe', identity)
 export const ymTrack = (id, identity) => api(`/track?id=${encodeURIComponent(id)}`, identity)
 
-// Дописывает дни истории в браузер. День из Яндекса перезаписывается целиком свежими данными,
-// остальные сохранённые дни остаются — так история растёт дальше 10 дней, которые отдаёт Яндекс.
-export function applyHistory(days, genreNames = {}) {
-  const incoming = {}
-  for (const day of days) {
-    incoming[day.date] = day.plays.map((p, i) => ({
-      id: `${day.date}-${i}`,
-      trackId: p.trackId,
-      artist: p.artist ?? null,
-      title: p.title ?? null,
-      genre: genreName(p.genreCode, genreNames),
-      durationSec: p.durationSec ?? null,
-      context: p.context ?? null,
-      source: 'yandex',
-    }))
-  }
-  saveHistoryDays(incoming)
+const synchronizations = new WeakMap()
+
+export async function waitForHistorySync(identity) {
+  // При ошибке синхронизации дни вне этого обновления остаются в базе.
+  await synchronizations.get(identity)?.catch(() => {})
 }
 
 export async function syncHistory(identity) {
-  // История пишется в профиль, который был открыт при запуске синхронизации: если за это время вышли
-  // или сменили профиль, ответ отбрасывается.
-  if (!isCurrentSession(identity)) return 0
-  const [{ days }, { genres }] = await Promise.all([api('/history', identity), api('/genres', identity).catch(() => ({ genres: {} }))])
-  if (!isCurrentSession(identity)) return 0
-  applyHistory(days, genres)
-  return days.length
+  if (!identity) throw new Error('Войдите в Musique снова.')
+  const existing = synchronizations.get(identity)
+  if (existing) return existing
+  const operation = fetchAndSaveHistory(identity)
+  synchronizations.set(identity, operation)
+  try {
+    return await operation
+  } finally {
+    synchronizations.delete(identity)
+  }
+}
+
+// Дни, которые вернул Яндекс, заменяются транзакцией. Остальная история сохраняется.
+async function fetchAndSaveHistory(identity) {
+  if (!isCurrentSession(identity)) throw new Error('Войдите в Musique снова.')
+  const [{ days, accountId }, { genres }] = await Promise.all([
+    api('/history', identity), api('/genres', identity).catch(() => ({ genres: {} })),
+  ])
+  return saveHistoryDays(identity, days.map(({ date, plays }) => ({
+    day: date,
+    plays: plays.map((p) => ({
+      track_id: p.trackId, artist: p.artist ?? null, title: p.title ?? null,
+      genre: genreName(p.genreCode, genres), duration_sec: p.durationSec ?? null, context: p.context ?? null,
+    })),
+  })), accountId ?? null)
 }

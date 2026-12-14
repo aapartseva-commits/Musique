@@ -266,7 +266,7 @@ export default function yandexProxy() {
           const sendCurrent = (data) => connections.get(key)?.connection === connection
             ? send(res, 200, data)
             : send(res, 409, { error: 'Подключение Яндекс Музыки изменилось. Повторите запрос.' })
-          if (path === '/history' && req.method === 'GET') return sendCurrent(await history(connection))
+          if (path === '/history' && req.method === 'GET') return sendCurrent({ ...await history(connection), accountId: String(connection.account.uid) })
           if (path === '/genres' && req.method === 'GET') return sendCurrent({ genres: await genres(connection) })
           if (path === '/probe' && req.method === 'GET') return sendCurrent(await probe(connection))
           if (path === '/track' && req.method === 'GET') {

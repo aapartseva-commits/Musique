@@ -5,7 +5,6 @@ import { parseTrackLink, SERVICE_LABELS } from '../lib/trackLinks.js'
 import { useJournalIdentity } from '../data/journal.js'
 import { fetchTrackMeta } from '../lib/trackMeta.js'
 import { formatDuration } from '../lib/stats.js'
-import { newId } from '../lib/media.js'
 
 const EMPTY = { link: '', artist: '', title: '', duration: '', genre: '', bpm: '', autoFilled: [] }
 const FIELD_NAMES = { artist: 'исполнитель', title: 'название', durationSec: 'длительность', genre: 'жанр', bpm: 'BPM' }
@@ -30,6 +29,9 @@ export default function AddTrackForm({ date, onAdd }) {
   const [errors, setErrors] = useState({})
   const [lookup, setLookup] = useState({ state: 'idle', text: null }) // idle | loading | done | error
   const lookupId = useRef(0)
+  const pendingId = useRef(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
 
   const setValue = (field, value) => setForm((f) => ({
     ...f,
@@ -98,8 +100,9 @@ export default function AddTrackForm({ date, onAdd }) {
     }
   }, [form.link, identity])
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
+    if (saving) return
     const errs = {}
     const link = parseTrackLink(form.link)
     if (!link) errs.link = `Нужна ссылка на трек из сервиса: ${SERVICE_LABELS.join(', ')}`
@@ -112,23 +115,26 @@ export default function AddTrackForm({ date, onAdd }) {
     setErrors(errs)
     if (Object.keys(errs).length) return
 
-    onAdd({
-      id: `m-${newId()}`,
-      date,
-      artist: form.artist.trim(),
-      title: form.title.trim(),
-      genre: form.genre.trim() || null,
-      bpm,
-      durationSec,
-      url: link.url,
-      service: link.service,
-      serviceId: link.id,
-    })
-    close()
+    pendingId.current ??= `m-${crypto.randomUUID()}`
+    setSaving(true)
+    setSaveError(false)
+    try {
+      await onAdd({
+        id: pendingId.current, date, artist: form.artist.trim(), title: form.title.trim(),
+        genre: form.genre.trim() || null, bpm, durationSec, url: link.url, service: link.service, serviceId: link.id,
+      })
+      close()
+    } catch {
+      setSaveError(true)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const close = () => {
     lookupId.current++
+    pendingId.current = null
+    setSaveError(false)
     setForm(EMPTY)
     setErrors({})
     setLookup({ state: 'idle', text: null })
@@ -147,7 +153,7 @@ export default function AddTrackForm({ date, onAdd }) {
 
   return (
     <Paper component="form" withBorder p="md" className="add-track" onSubmit={submit} noValidate>
-      <Stack gap="sm">
+      <fieldset disabled={saving} style={{ border: 0, padding: 0, minWidth: 0, margin: 0 }}><Stack gap="sm">
         <TextInput
           label="Ссылка на трек"
           withAsterisk
@@ -195,15 +201,16 @@ export default function AddTrackForm({ date, onAdd }) {
             error={errors.bpm}
           />
         </SimpleGrid>
+        {saveError && <Text size="sm" c="red" role="alert">Не удалось сохранить трек. Введённые данные остались в форме.</Text>}
         <Group gap="xs">
-          <Button type="submit" w={{ base: '100%', xs: 'auto' }}>
-            Добавить
+          <Button loading={saving} type="submit" w={{ base: '100%', xs: 'auto' }}>
+            {saveError ? 'Повторить сохранение' : 'Добавить'}
           </Button>
           <Button variant="subtle" type="button" onClick={close}>
             Отмена
           </Button>
         </Group>
-      </Stack>
+      </Stack></fieldset>
     </Paper>
   )
 }

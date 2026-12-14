@@ -40,8 +40,7 @@ export default function Settings({ identity, onSynced }) {
   }
 
   const sync = async () => {
-    await syncHistory(identity)
-    onSynced()
+    onSynced(await syncHistory(identity))
   }
 
   const connected = Boolean(status?.connected)
@@ -72,7 +71,7 @@ export default function Settings({ identity, onSynced }) {
           </Title>
           <Text size="sm">{identity.user.email}</Text>
           <Text size="sm" c="dimmed" mt={4}>
-            Вход через Supabase. Данные дневника пока хранятся в этом браузере.
+            Вход и хранение дневника через Supabase.
           </Text>
         </Paper>
 
@@ -97,7 +96,7 @@ export default function Settings({ identity, onSynced }) {
             </Text>
             <Text size="sm">
               <Text span c="dimmed" inherit>
-                Сохранено в браузере:{' '}
+                Сохранено в Supabase:{' '}
               </Text>
               {daysCount > 0
                 ? `${daysCount} ${plural(daysCount, ['день', 'дня', 'дней'])}, с ${formatDayShort(historyStart)}`

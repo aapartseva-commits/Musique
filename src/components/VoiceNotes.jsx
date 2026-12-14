@@ -4,7 +4,6 @@ import { confirmDelete } from '../lib/confirm.js'
 import { useDayMedia, useObjectUrls } from '../data/media.js'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder.js'
 import { useSpeechDictation } from '../hooks/useSpeechDictation.js'
-import { newId } from '../lib/media.js'
 
 const timeOf = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 
@@ -13,22 +12,43 @@ const timeOf = (ts) => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit
 // Фразы расшифровки запоминаются в записи (transcript), чтобы при её удалении убрать их из заметки
 // через onRemoveTranscript.
 export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
-  const { items, update } = useDayMedia('voice', date)
+  const { items, add, remove: removeMedia, saveTranscript, loadError, retryLoad } = useDayMedia('voice', date)
   const urls = useObjectUrls(items)
   const [saveError, setSaveError] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [retryAction, setRetryAction] = useState(null)
   const transcribeRef = useRef(false)
   const startingRef = useRef(false)
   // Текущая запись: распознанные фразы и операция сохранения аудио.
   const sessionRef = useRef(null)
 
-  const saveFailed = () => setSaveError('Не удалось сохранить запись — возможно, в браузере закончилось место')
+  const perform = async (operation, message) => {
+    setSaveError(null)
+    setRetryAction(null)
+    setSaving(true)
+    try {
+      await operation()
+    } catch {
+      setSaveError(message)
+      setRetryAction(() => () => perform(operation, message))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveRecording(session) {
+    const transcript = [...session.phrases]
+    await add({ id: session.id, blob: session.blob, createdAt: session.createdAt, transcript })
+    session.persisted = true
+    // Поздно распознанные фразы сохраняются отдельно, без повторной загрузки аудио.
+    if (session.phrases.length !== transcript.length) await saveTranscript(session.id, [...session.phrases])
+  }
 
   const recorder = useVoiceRecorder((blob) => {
     const session = sessionRef.current
     if (!session) return
-    const { id } = session
-    session.saving = update((list) => [...list, { id, blob, createdAt: Date.now(), transcript: [...session.phrases] }])
-    session.saving.catch(saveFailed)
+    session.blob = blob
+    session.saving = perform(() => saveRecording(session), 'Не удалось сохранить запись.')
   })
 
   const speech = useSpeechDictation((phrase) => {
@@ -36,11 +56,12 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
     const session = sessionRef.current
     if (!session) return
     session.phrases.push(phrase)
-    // Поздние фразы дописываются после первой записи аудио, в том числе во время её сохранения.
     if (session.saving) {
-      session.saving.then(() => update((list) => list.map((x) => (
-        x.id === session.id ? { ...x, transcript: [...session.phrases] } : x
-      )))).catch(saveFailed)
+      session.saving = session.saving.then(() => {
+        if (session.persisted) {
+          return perform(() => saveTranscript(session.id, [...session.phrases]), 'Не удалось сохранить расшифровку.')
+        }
+      })
     }
   })
 
@@ -53,7 +74,7 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
     if (startingRef.current) return
     startingRef.current = true
     setSaveError(null)
-    sessionRef.current = { id: newId(), phrases: [], saving: null }
+    sessionRef.current = { id: crypto.randomUUID(), createdAt: Date.now(), phrases: [], saving: null, persisted: false }
     try {
       const ok = await recorder.start()
       transcribeRef.current = ok && speech.supported
@@ -76,8 +97,10 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
       ? 'Удалить голосовую запись? Её расшифровка тоже уберётся из заметки.'
       : 'Удалить голосовую запись?'
     if (!(await confirmDelete(question))) return
-    await update((list) => list.filter((x) => x.id !== id))
-    if (phrases.length) onRemoveTranscript?.(phrases)
+    await perform(async () => {
+      await removeMedia(id)
+      if (phrases.length) onRemoveTranscript?.(phrases)
+    }, 'Не удалось удалить запись.')
   }
 
   if (!recorder.supported) {
@@ -100,6 +123,7 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
         <Button
           variant={recorder.recording ? 'default' : 'filled'}
           className={recorder.recording ? 'button-recording' : undefined}
+          disabled={!recorder.recording && (saving || Boolean(retryAction))}
           onClick={recorder.recording ? stop : start}
         >
           {recorder.recording ? '⏹ Остановить запись' : '⏺ Записать голос'}
@@ -121,6 +145,8 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
       {recorder.error && errorText(recorder.error)}
       {speech.error && errorText(`Расшифровка: ${speech.error.toLowerCase()}. Аудио сохранится.`)}
       {saveError && errorText(saveError)}
+      {retryAction && <Button variant="subtle" loading={saving} onClick={retryAction}>Повторить операцию с записью</Button>}
+      {loadError && <Button variant="subtle" onClick={retryLoad}>Повторить загрузку аудио</Button>}
 
       {items.length > 0 && (
         <Stack gap={4} className="voice-list">
@@ -129,8 +155,10 @@ export default function VoiceNotes({ date, onTranscript, onRemoveTranscript }) {
               <Text c="dimmed" className="time">
                 {timeOf(v.createdAt)}
               </Text>
+              {v.status === 'pending' && <Text size="sm">Загрузка записи не завершена</Text>}
+              {v.status === 'deleting' && <Text size="sm">Повторите удаление записи</Text>}
               {urls.get(v.id) && <audio controls src={urls.get(v.id)} preload="metadata" />}
-              <CloseButton size="sm" c="red" onClick={() => remove(v.id)} aria-label="Удалить запись" />
+              <CloseButton size="sm" c="red" disabled={saving} onClick={() => remove(v.id)} aria-label="Удалить запись" />
             </Group>
           ))}
         </Stack>

@@ -31,8 +31,7 @@ export default function YandexConnect({ identity, onConnected }) {
   }
 
   const openDiary = async () => {
-    await syncHistory(identity)
-    onConnected()
+    onConnected(await syncHistory(identity))
     navigate(`#/day/${todayKey()}`)
   }
 
