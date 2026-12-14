@@ -44,3 +44,5 @@ secrets/
 # Submission copies
 /сдача/
 /сдача.zip
+test-results/
+playwright-report/
