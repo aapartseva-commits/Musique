@@ -3,7 +3,7 @@ import { defineConfig, loadEnv } from 'vite'
 import yandexProxy from './dev/yandexProxy.js'
 import deezerProxy from './dev/deezerProxy.js'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, isPreview, mode }) => {
   const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = loadEnv(mode, process.cwd())
   if (key && !key.startsWith('sb_publishable_')) {
     throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY должен содержать publishable key Supabase.')
@@ -17,5 +17,8 @@ export default defineConfig(({ mode }) => {
   }
 
   // Посредники доступны только на сервере разработки.
-  return { plugins: [react(), yandexProxy(), deezerProxy()] }
+  return {
+    base: command === 'build' || isPreview ? '/Musique/' : '/',
+    plugins: [react(), yandexProxy(), deezerProxy()],
+  }
 })

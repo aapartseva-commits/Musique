@@ -16,6 +16,16 @@
 
 В Supabase Dashboard откройте **Authentication → URL Configuration** и добавьте `http://localhost:5173/?signup=1` в **Redirect URLs**. Если адрес Musique изменится, добавьте его точный адрес с окончанием `/?signup=1`. В настройках Auth должны быть включены **Allow new users to sign up**, провайдер **Email** и **Confirm email**. Для отправки писем на адреса вне команды Supabase настройте собственный SMTP.
 
+## Публикация на GitHub Pages
+
+1. В репозитории откройте **Settings → Pages** и в **Build and deployment → Source** выберите **GitHub Actions**.
+2. В **Settings → Secrets and variables → Actions → Secrets** создайте два *repository secrets*. В `VITE_SUPABASE_URL` укажите URL проекта Supabase, в `VITE_SUPABASE_PUBLISHABLE_KEY` — его браузерный publishable key. Vite включает эти значения в публичный фронтенд. Используйте только publishable key.
+3. В Supabase откройте **Authentication → URL Configuration**. Укажите `https://aapartseva-commits.github.io/Musique/` как **Site URL**, добавьте `https://aapartseva-commits.github.io/Musique/?signup=1` в **Redirect URLs**. Оставьте локальный адрес возврата для разработки.
+
+Workflow [CI and Pages](.github/workflows/ci-pages.yml) запускает **Checks** для pull request и push в `main`. После успешных проверок на `main` задача **Build Pages** собирает `dist/` с базовым путём `/Musique/`, а **Deploy Pages** публикует артефакт. Результаты проверок видны в **Checks** у pull request. Логи сборки, артефакт `github-pages` и ссылка публикации доступны в прогоне **Actions → CI and Pages**.
+
+[Опубликованный Musique](https://aapartseva-commits.github.io/Musique/) читает сохранённый дневник и историю через Supabase. Подключение Яндекс Музыки, обновление её истории и поиск через посредник Deezer доступны при локальном `npm run dev`. Собранный сайт можно открыть через `npm run preview` по адресу с окончанием `/Musique/`.
+
 ## Проверка с двумя аккаунтами
 
 1. Зарегистрируйте два аккаунта с доступными почтовыми ящиками и подтвердите письма. Для проверки только входа можно создать подтверждённые учебные аккаунты в **Authentication → Users → Add user**.

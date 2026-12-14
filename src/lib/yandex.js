@@ -14,6 +14,7 @@ export class YandexRequestError extends Error {
 }
 
 async function api(path, identity, options) {
+  if (!import.meta.env.DEV) throw new YandexRequestError(proxyUnavailable)
   const token = await accessTokenFor(identity)
   if (!token) throw new YandexRequestError('Войдите в Musique снова.', 401)
 
@@ -30,7 +31,7 @@ async function api(path, identity, options) {
   return data
 }
 
-export const ymStatus = (identity) => api('/status', identity)
+export const ymStatus = async (identity) => import.meta.env.DEV ? api('/status', identity) : { connected: false }
 export const ymConnect = (token, identity) =>
   api('/token', identity, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })
 export const ymDisconnect = (identity, signal) => api('/token', identity, { method: 'DELETE', signal })

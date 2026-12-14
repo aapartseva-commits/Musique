@@ -151,7 +151,7 @@ export async function signInWithPassword(email, password) {
 
 export async function signUpWithPassword(email, password) {
   if (!client) throw new Error(AUTH_CONFIG_ERROR)
-  const callback = new URL('/', window.location.origin)
+  const callback = new URL(import.meta.env.BASE_URL, window.location.origin)
   callback.searchParams.set(signupParam, '1')
   const { data, error } = await client.auth.signUp({
     email, password, options: { emailRedirectTo: callback.href },
