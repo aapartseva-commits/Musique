@@ -3,6 +3,8 @@ import { navigate } from '../hooks/useHashRoute.js'
 
 // Состояние синхронизации с Яндекс Музыкой над экранами календаря и дня.
 // sync: { state: 'checking' | 'syncing' | 'ok' | 'offline' | 'error', message? }
+// В продакшн-сборке (GitHub Pages) посредник Яндекс Музыки недоступен —
+// поэтому показываем понятную подсказку.
 export default function YandexBanner({ sync }) {
   if (!sync || sync.state === 'ok' || sync.state === 'checking') return null
 
@@ -22,7 +24,7 @@ export default function YandexBanner({ sync }) {
       <Group justify="space-between" gap="sm" wrap="wrap">
         <Text size="sm">
           {sync.state === 'offline'
-            ? 'Яндекс Музыка не подключена — показаны сохранённые данные.'
+            ? 'Подключение Яндекс Музыки доступно только в локальной версии (npm run dev). На сайте история сохраняется из базы.'
             : `Не удалось обновить историю: ${sync.message}. Показаны сохранённые данные.`}
         </Text>
         <Button size="compact-sm" variant="default" onClick={() => navigate('#/settings')}>

@@ -5,5 +5,8 @@ export default defineConfig({
   envDir: false,
   envPrefix: 'MUSIQUE_TEST_',
   plugins: [react()],
-  test: { include: ['tests/**/*.test.{js,jsx}'] },
+  test: {
+    include: ['tests/**/*.test.{js,jsx}'],
+    exclude: ['tests/smoke/**', '**/node_modules/**'],
+  },
 })

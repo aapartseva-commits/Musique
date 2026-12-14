@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core'
 import { navigate } from '../hooks/useHashRoute.js'
 import { useJournalSyncInfo } from '../data/journal.js'
-import { ymConnect, ymDisconnect, ymProbe, ymStatus, syncHistory } from '../lib/yandex.js'
+import { YandexRequestError, ymConnect, ymDisconnect, ymProbe, ymStatus, syncHistory } from '../lib/yandex.js'
 import { formatDayShort } from '../lib/date.js'
 import { plural } from '../lib/format.js'
 import { ProbeReport, TokenForm, TokenWarnings } from '../components/YandexToken.jsx'
@@ -19,6 +19,7 @@ export default function Settings({ identity, onSynced }) {
   const [error, setError] = useState(null)
   const [done, setDone] = useState(null)
   const [report, setReport] = useState(null)
+  const [devOnly, setDevOnly] = useState(null)
 
   useEffect(() => {
     ymStatus(identity)
@@ -33,7 +34,11 @@ export default function Settings({ identity, onSynced }) {
     try {
       await fn()
     } catch (e) {
-      setError(e.message)
+      if (e instanceof YandexRequestError) {
+        setDevOnly(e.message)
+      } else {
+        setError(e.message)
+      }
     } finally {
       setBusy(null)
     }
@@ -146,6 +151,15 @@ export default function Settings({ identity, onSynced }) {
             <Text size="sm" c="red" mt="sm">
               {error}
             </Text>
+          )}
+
+          {devOnly && (
+            <Alert variant="light" color="blue" title="Локальный режим" mt="sm">
+              <Text size="sm" c="dimmed">
+                Подключение Яндекс Музыки доступно только в локальной версии приложения. На сайте (GitHub Pages)
+                сохранённая история загружается из базы.
+              </Text>
+            </Alert>
           )}
         </Paper>
 
